@@ -97,3 +97,36 @@ def test_invalid_json_rejected(tmp_path):
 def test_missing_file_rejected(tmp_path):
     with pytest.raises(InputError):
         load_report(tmp_path / "nope.json")
+
+
+# --- final-review fixes (I1, I3, I4) -------------------------------------------
+
+
+def test_non_utf8_report_rejected(tmp_path):
+    path = tmp_path / "r.json"
+    path.write_bytes(b'{"run_id": "\xff"}')
+    with pytest.raises(InputError, match="UTF-8"):
+        load_report(path)
+
+
+def test_deeply_nested_report_rejected(tmp_path):
+    path = tmp_path / "r.json"
+    path.write_text('{"x": ' + "[" * 100_000 + "]" * 100_000 + "}")
+    with pytest.raises(InputError):
+        load_report(path)
+
+
+def test_duplicate_keys_rejected(tmp_path):
+    # A reader sees the failing 0.40 first; json.loads would silently keep 0.91.
+    path = tmp_path / "r.json"
+    path.write_text('{"metrics": {"auc": 0.40, "auc": 0.91}}')
+    with pytest.raises(InputError, match="duplicate key 'auc'"):
+        load_report(path)
+
+
+def test_null_fairness_value_becomes_missing(tmp_path, golden_report_dict):
+    # e.g. the trainer can't compute parity (division by zero) and writes null:
+    # that is "missing" -> policy deny (exit 1), not a schema error (exit 2).
+    golden_report_dict["fairness"]["approval_rate_parity"] = None
+    out = load_report(write_json(tmp_path / "r.json", golden_report_dict)).to_opa_input()
+    assert "approval_rate_parity" not in out.get("fairness", {})

@@ -105,3 +105,20 @@ def test_duplicate_keys_rejected(tmp_path):
     path.write_text(GOLDEN_TEXT.replace(marker, marker + "\n  validator: someone-else", 1))
     with pytest.raises(InputError, match="validator"):
         load_manifest(path)
+
+
+# --- final-review fixes (I1) ---------------------------------------------------
+
+
+def test_non_utf8_manifest_rejected(tmp_path):
+    path = tmp_path / "model.yaml"
+    path.write_bytes(GOLDEN_TEXT.replace("tejas.vaidya", "caf\xe9").encode("latin-1"))
+    with pytest.raises(InputError, match="UTF-8"):
+        load_manifest(path)
+
+
+def test_deeply_nested_manifest_rejected(tmp_path):
+    path = tmp_path / "model.yaml"
+    path.write_text("[" * 100_000 + "]" * 100_000)
+    with pytest.raises(InputError):
+        load_manifest(path)

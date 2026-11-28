@@ -32,7 +32,9 @@ config_denied(d) if {
 test_unknown_tier_denies if {
 	d := decide(variant([put("/manifest/model/risk_tier", 9)]))
 	config_denied(d)
-	d.effective_thresholds == {}
+
+	# No tier-floor-derived thresholds; only the owner's latency SLO remains.
+	object.keys(d.effective_thresholds) == {"max_latency_ms_p95"}
 }
 
 test_config_not_loaded_denies if {

@@ -114,13 +114,17 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def load_manifest(path: Path) -> Manifest:
     path = Path(path)
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise InputError(f"{path}: manifest is not valid UTF-8 (byte {e.start}: {e.reason})") from e
     except OSError as e:
         raise InputError(f"{path}: cannot read manifest ({e.strerror or e})") from e
     try:
         data = yaml.load(text, Loader=_UniqueKeyLoader)  # noqa: S506 - SafeLoader subclass
     except yaml.YAMLError as e:
         raise InputError(f"{path}: invalid YAML\n  {e}") from e
+    except RecursionError as e:
+        raise InputError(f"{path}: manifest is nested too deeply") from e
     if not isinstance(data, dict):
         raise InputError(f"{path}: manifest must be a YAML mapping, got {type(data).__name__}")
     try:

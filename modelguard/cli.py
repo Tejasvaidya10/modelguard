@@ -30,6 +30,9 @@ def main(argv: list[str] | None = None) -> int:
     except ModelGuardError as e:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_ERROR
+    except Exception as e:  # noqa: BLE001 - a crash must never exit 1 ("denied")
+        print(f"error: unexpected {type(e).__name__}: {e}", file=sys.stderr)
+        return EXIT_ERROR
     render = render_json if args.format == "json" else render_text
     print(render(decision, manifest))
     return EXIT_ALLOW if decision.allow else EXIT_DENY

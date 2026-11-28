@@ -54,29 +54,48 @@ class RunReport(BaseModel):
     metrics: Metrics | None = None
     drift: Drift | None = None
     data: ReportData | None = None
-    fairness: dict[str, FairnessValue] | None = None
+    # null = "couldn't compute" = missing (policy deny), not malformed (exit 2).
+    fairness: dict[str, FairnessValue | None] | None = None
 
     def to_opa_input(self) -> dict[str, Any]:
         # exclude_none turns an explicit null into "absent", so Rego sees one shape.
-        return self.model_dump(mode="json", exclude_none=True)
+        out = self.model_dump(mode="json", exclude_none=True)
+        # ...but it doesn't reach inside dict values, so drop null results here.
+        if "fairness" in out:
+            out["fairness"] = {k: v for k, v in out["fairness"].items() if v is not None}
+        return out
 
 
 def _reject_non_finite(token: str) -> Any:
     raise ValueError(f"non-finite number {token} is not allowed")
 
 
+def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    # json.loads would silently keep the last value; a reader sees the first.
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
 def load_report(path: Path) -> RunReport:
     path = Path(path)
     try:
-        text = path.read_text()
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise InputError(f"{path}: report is not valid UTF-8 (byte {e.start}: {e.reason})") from e
     except OSError as e:
         raise InputError(f"{path}: cannot read report ({e.strerror or e})") from e
     try:
         # parse_constant sees NaN/Infinity/-Infinity anywhere, including extra
         # keys that pydantic would not validate.
-        data = json.loads(text, parse_constant=_reject_non_finite)
+        data = json.loads(text, parse_constant=_reject_non_finite, object_pairs_hook=_reject_duplicate_keys)
     except ValueError as e:  # JSONDecodeError is a ValueError subclass
         raise InputError(f"{path}: invalid report JSON\n  {e}") from e
+    except RecursionError as e:
+        raise InputError(f"{path}: report is nested too deeply") from e
     if not isinstance(data, dict):
         raise InputError(f"{path}: report must be a JSON object, got {type(data).__name__}")
     try:

@@ -177,3 +177,47 @@ def test_digest_ignores_non_policy_files(tmp_path):
     (policies / ".DS_Store").write_bytes(b"\x00\x01junk")
     (policies / "README.md").write_text("notes\n")
     assert policy_digest(policies) == before
+
+
+# --- final-review fixes (I1, I2) -----------------------------------------------
+
+
+def test_unreadable_policy_file_raises(tmp_path, golden):
+    policies = copy_policies(tmp_path)
+    target = policies / "release.rego"
+    target.chmod(0o000)
+    try:
+        with pytest.raises(GateError):
+            evaluate(*golden, policies)
+    finally:
+        target.chmod(0o644)
+
+
+def test_non_dict_result_raises(tmp_path, golden):
+    fake = make_fake_opa(tmp_path, eval_stdout='{"result": [1]}', eval_exit=0)
+    with pytest.raises(GateError):
+        evaluate(*golden, POLICIES, opa_bin=fake)
+
+
+@pytest.mark.parametrize("rel", [".rego", "modelguard/config/.json"])
+def test_digest_includes_extensionless_dotfiles(tmp_path, rel):
+    # OPA loads a file named exactly ".rego" / ".json" (Go's filepath.Ext), so
+    # the digest must cover it; Path.suffix would call its suffix "".
+    policies = copy_policies(tmp_path)
+    before = policy_digest(policies)
+    (policies / rel).write_text("{}\n" if rel.endswith(".json") else "package modelguard.release\n")
+    assert policy_digest(policies) != before
+
+
+def test_symlink_in_policies_rejected(tmp_path):
+    policies = copy_policies(tmp_path)
+    real = tmp_path / "real-config"
+    (policies / "modelguard" / "config").rename(real)
+    (policies / "modelguard" / "config").symlink_to(real, target_is_directory=True)
+    with pytest.raises(GateError, match="symlink"):
+        policy_digest(policies)
+
+
+def test_policies_path_must_be_directory(golden):
+    with pytest.raises(GateError, match="directory"):
+        evaluate(*golden, POLICIES / "release.rego")

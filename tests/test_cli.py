@@ -117,3 +117,25 @@ def test_console_script_installed():
         capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+# --- final-review fixes (I1, I4) -----------------------------------------------
+
+
+def test_unexpected_error_exits_2(monkeypatch, capsys):
+    # Exit 1 means "denied by policy"; a crash must never look like a deny.
+    def boom(*args, **kwargs):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr("modelguard.cli.evaluate", boom)
+    assert main(["check", "--manifest", M, "--report", R]) == 2
+    err = capsys.readouterr().err
+    assert err.startswith("error:") and "kaboom" in err
+
+
+def test_null_fairness_is_policy_deny(tmp_path, golden_report_dict, capsys):
+    golden_report_dict["fairness"]["approval_rate_parity"] = None
+    report = tmp_path / "r.json"
+    report.write_text(json.dumps(golden_report_dict))
+    assert main(["check", "--manifest", M, "--report", str(report)]) == 1
+    assert "✗ fairness" in capsys.readouterr().out

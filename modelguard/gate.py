@@ -10,6 +10,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -58,14 +59,24 @@ def opa_version(opa_bin: str = "opa") -> str:
 def policy_digest(policies_dir: Path) -> str:
     """sha256 over (relative path, contents) of exactly the files the eval loads."""
     policies_dir = Path(policies_dir)
-    files = sorted(
-        (p for p in policies_dir.rglob("*") if p.is_file() and _is_policy_file(p)),
-        key=lambda p: p.relative_to(policies_dir).as_posix(),
-    )
+    if not policies_dir.is_dir():
+        raise GateError(f"policies path must be a directory: {policies_dir}")
+    files: list[Path] = []
+    for root, dirs, names in os.walk(policies_dir):
+        for name in dirs + names:
+            entry = Path(root, name)
+            # OPA follows symlinks but a digest of link targets could silently
+            # change; reject them so the digest always describes what ran.
+            if entry.is_symlink():
+                raise GateError(f"symlinks are not allowed in the policies directory: {entry}")
+        files += [Path(root, n) for n in names if _is_policy_file(n)]
     h = hashlib.sha256()
-    for path in files:
+    for path in sorted(files, key=lambda p: p.relative_to(policies_dir).as_posix()):
         rel = path.relative_to(policies_dir).as_posix()
-        data = path.read_bytes()
+        try:
+            data = path.read_bytes()
+        except OSError as e:
+            raise GateError(f"cannot read policy file {path} ({e.strerror or e})") from e
         h.update(f"{rel}\0{len(data)}\0".encode() + data)
     return f"sha256:{h.hexdigest()}"
 
@@ -118,8 +129,11 @@ def parse_decision(value: Any, *, digest: str, version: str) -> Decision:
     )
 
 
-def _is_policy_file(path: Path) -> bool:
-    return path.suffix in POLICY_SUFFIXES and not fnmatch.fnmatch(path.name, TEST_FILE_GLOB)
+def _is_policy_file(name: str) -> bool:
+    # Match Go's filepath.Ext (what OPA uses): ".rego" itself has extension
+    # ".rego", whereas Path(".rego").suffix is "".
+    ext = name[name.rfind("."):] if "." in name else ""
+    return ext in POLICY_SUFFIXES and not fnmatch.fnmatch(name, TEST_FILE_GLOB)
 
 
 def _str_list(value: dict[str, Any], key: str) -> tuple[str, ...]:
@@ -138,6 +152,7 @@ def _single_value(stdout: str) -> Any:
     if (
         not isinstance(results, list)
         or len(results) != 1
+        or not isinstance(results[0], dict)
         or not isinstance(results[0].get("expressions"), list)
         or len(results[0]["expressions"]) != 1
     ):

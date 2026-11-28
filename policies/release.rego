@@ -34,9 +34,11 @@ report := input.report
 # JSON object keys are strings; never look a tier up by the raw integer.
 default tier_key := null
 
+# Integers only: format_int truncates, so 3.7 would otherwise become tier 3.
 tier_key := format_int(tier_number, 10) if {
 	tier_number := value_at(["manifest", "model", "risk_tier"])
 	is_number(tier_number)
+	floor(tier_number) == tier_number
 }
 
 tier := cfg.tiers[tier_key]
@@ -98,20 +100,43 @@ number_at(path) if is_number(value_at(path))
 
 text_at(path) if non_blank(value_at(path))
 
-# The stricter of the manifest's value and the tier floor.
-default effective_thresholds := {}
-
-effective_thresholds := {
-	"min_auc": max([manifest.requirements.min_auc, tier.min_auc]),
-	"max_psi": min([manifest.requirements.max_psi, tier.max_psi]),
-	"max_latency_ms_p95": manifest.requirements.max_latency_ms_p95,
-} if {
-	is_number(manifest.requirements.min_auc)
-	is_number(tier.min_auc)
-	is_number(manifest.requirements.max_psi)
-	is_number(tier.max_psi)
-	is_number(manifest.requirements.max_latency_ms_p95)
+# The stricter of the manifest's value and the tier floor, computed per key so
+# one missing manifest value can't switch the other checks off. If the manifest
+# value is missing, the report is still judged against the floor; the missing
+# value is its own violation (tier_floor / performance below).
+effective_threshold["min_auc"] := max([declared, minimum]) if {
+	declared := value_at(["manifest", "requirements", "min_auc"])
+	minimum := tier_value("min_auc")
+	is_number(declared)
+	is_number(minimum)
 }
+
+effective_threshold["min_auc"] := minimum if {
+	not number_at(["manifest", "requirements", "min_auc"])
+	minimum := tier_value("min_auc")
+	is_number(minimum)
+}
+
+effective_threshold["max_psi"] := min([declared, maximum]) if {
+	declared := value_at(["manifest", "requirements", "max_psi"])
+	maximum := tier_value("max_psi")
+	is_number(declared)
+	is_number(maximum)
+}
+
+effective_threshold["max_psi"] := maximum if {
+	not number_at(["manifest", "requirements", "max_psi"])
+	maximum := tier_value("max_psi")
+	is_number(maximum)
+}
+
+effective_threshold["max_latency_ms_p95"] := limit if {
+	limit := value_at(["manifest", "requirements", "max_latency_ms_p95"])
+	is_number(limit)
+}
+
+# A comprehension is always defined, even when no threshold could be derived.
+effective_thresholds := {k: v | some k, v in effective_threshold}
 
 # Tier-required checks plus any the owner adds. The owner can only add.
 fairness_checks_to_run := {c | some c in tier.required_fairness_checks} | {c | some c in manifest.requirements.fairness_checks}
@@ -156,6 +181,12 @@ violations contains {"rule": "tier_config", "msg": msg} if {
 # --- tier_floor: the manifest may not be looser than its tier ---------------
 
 violations contains {"rule": "tier_floor", "msg": msg} if {
+	some key in ["min_auc", "max_psi"]
+	not number_at(["manifest", "requirements", key])
+	msg := sprintf("Manifest requirements.%v missing or not a number", [key])
+}
+
+violations contains {"rule": "tier_floor", "msg": msg} if {
 	declared := manifest.requirements.min_auc
 	floor := tier.min_auc
 	is_number(declared)
@@ -174,6 +205,10 @@ violations contains {"rule": "tier_floor", "msg": msg} if {
 }
 
 # --- performance ------------------------------------------------------------
+
+violations contains {"rule": "performance", "msg": "Manifest requirements.max_latency_ms_p95 missing or not a number"} if {
+	not number_at(["manifest", "requirements", "max_latency_ms_p95"])
+}
 
 violations contains {"rule": "performance", "msg": "AUC missing from report (metrics.auc)"} if {
 	not number_at(["report", "metrics", "auc"])
@@ -218,6 +253,10 @@ violations contains {"rule": "drift", "msg": msg} if {
 
 # --- separation_of_duties ---------------------------------------------------
 
+violations contains {"rule": "separation_of_duties", "msg": "Manifest model.owner missing or blank"} if {
+	not text_at(["manifest", "model", "owner"])
+}
+
 violations contains {"rule": "separation_of_duties", "msg": msg} if {
 	tier.requires_validator == true
 	not text_at(["manifest", "model", "validator"])
@@ -246,6 +285,14 @@ violations contains {"rule": "documentation", "msg": msg} if {
 
 # --- data_integrity ---------------------------------------------------------
 
+# Without this, a manifest and report both missing `version` compare equal
+# ([null, null] == [null, null]) and the identity check passes.
+violations contains {"rule": "data_integrity", "msg": msg} if {
+	some key in ["name", "version"]
+	not text_at(["manifest", "model", key])
+	msg := sprintf("Manifest model.%v missing or blank", [key])
+}
+
 violations contains {"rule": "data_integrity", "msg": "Dataset hash missing from report (data.dataset_hash)"} if {
 	not is_string(value_at(["report", "data", "dataset_hash"]))
 }
@@ -269,6 +316,13 @@ violations contains {"rule": "data_integrity", "msg": msg} if {
 }
 
 # --- fairness ---------------------------------------------------------------
+
+# A non-list fairness_checks would silently declare nothing.
+violations contains {"rule": "fairness", "msg": "Manifest requirements.fairness_checks must be a list"} if {
+	declared := value_at(["manifest", "requirements", "fairness_checks"])
+	declared != null
+	not is_array(declared)
+}
 
 violations contains {"rule": "fairness", "msg": msg} if {
 	some check in fairness_checks_to_run
