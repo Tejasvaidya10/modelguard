@@ -16,21 +16,57 @@
 #     with one undefined value is itself undefined.
 package modelguard.release
 
-cfg := data.modelguard.config
+# Always defined: if the config file never loaded (wrong path) or isn't an
+# object, cfg is {} and tier_config denies. Without the default, cfg would be
+# undefined, every config check would be undefined too, and the model would
+# be allowed.
+default cfg := {}
+
+cfg := c if {
+	c := data.modelguard.config
+	is_object(c)
+}
 
 manifest := input.manifest
 
 report := input.report
 
 # JSON object keys are strings; never look a tier up by the raw integer.
-tier := cfg.tiers[format_int(manifest.model.risk_tier, 10)]
+default tier_key := null
+
+tier_key := format_int(tier_number, 10) if {
+	tier_number := value_at(["manifest", "model", "risk_tier"])
+	is_number(tier_number)
+}
+
+tier := cfg.tiers[tier_key]
+
+# Config values read with a null default, so a missing key is a defined null
+# that the type checks below can see (see the object.get note at the top).
+# Reads only data.modelguard.config: referencing data.modelguard as a whole
+# would pull in this package itself (and its tests) and recurse.
+config_value(path) := object.get(cfg, path, null)
+
+tier_value(key) := config_value(["tiers", tier_key, key])
 
 rules_evaluated := [
 	"tier_config", "tier_floor", "performance", "drift",
 	"separation_of_duties", "documentation", "data_integrity", "fairness",
 ]
 
-rules_skipped := []
+# Rules that need the risk config. When the config is broken, any of these
+# that found no violation is reported as skipped: it was never really checked.
+dependent_rules := ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness"]
+
+violated := {v.rule | some v in violations}
+
+tier_config_ok if count(config_errors) == 0
+
+rules_skipped := [r |
+	some r in dependent_rules
+	not tier_config_ok
+	not r in violated
+]
 
 default allow := false
 
@@ -79,6 +115,43 @@ effective_thresholds := {
 
 # Tier-required checks plus any the owner adds. The owner can only add.
 fairness_checks_to_run := {c | some c in tier.required_fairness_checks} | {c | some c in manifest.requirements.fairness_checks}
+
+# --- tier_config: the risk config must be able to support a decision -------
+
+config_errors contains msg if {
+	not is_object(config_value(["tiers", tier_key]))
+	msg := sprintf("No risk config for tier %v", [value_at(["manifest", "model", "risk_tier"])])
+}
+
+config_errors contains msg if {
+	is_object(config_value(["tiers", tier_key]))
+	some key in ["min_auc", "max_psi"]
+	not is_number(tier_value(key))
+	msg := sprintf("Tier %v config missing numeric %v", [tier_key, key])
+}
+
+config_errors contains msg if {
+	is_object(config_value(["tiers", tier_key]))
+	some key in ["required_docs", "required_fairness_checks"]
+	not is_array(tier_value(key))
+	msg := sprintf("Tier %v config missing list %v", [tier_key, key])
+}
+
+config_errors contains msg if {
+	is_object(config_value(["tiers", tier_key]))
+	not is_boolean(tier_value("requires_validator"))
+	msg := sprintf("Tier %v config missing boolean requires_validator", [tier_key])
+}
+
+config_errors contains msg if {
+	some check in fairness_checks_to_run
+	not is_number(config_value(["fairness_floors", check]))
+	msg := sprintf("No fairness floor configured for %v", [check])
+}
+
+violations contains {"rule": "tier_config", "msg": msg} if {
+	some msg in config_errors
+}
 
 # --- tier_floor: the manifest may not be looser than its tier ---------------
 
