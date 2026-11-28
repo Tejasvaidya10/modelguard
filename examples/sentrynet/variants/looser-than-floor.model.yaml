@@ -1,0 +1,24 @@
+model:
+  name: sentrynet-fraud
+  version: 1.4.0
+  owner: tejas.vaidya
+  validator: independent-reviewer   # must differ from owner
+  intended_use: "Real-time card transaction fraud scoring"
+  out_of_scope: "Credit decisioning, AML case prioritization"
+  risk_tier: 1                       # 1 = high impact, 3 = low
+
+data:
+  training_dataset: s3://datasets/ieee-cis/v3
+  dataset_hash: "sha256:4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d"
+  contains_pii: false
+
+requirements:
+  min_auc: 0.80                      # looser than the tier 1 floor (0.85)
+  max_psi: 0.10
+  max_latency_ms_p95: 150
+  fairness_checks: [approval_rate_parity]
+
+monitoring:
+  drift_metric: psi
+  alert_threshold: 0.25
+  rollback_on_alert: true
