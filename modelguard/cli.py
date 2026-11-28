@@ -16,7 +16,23 @@ from modelguard.gate import Decision, evaluate
 from modelguard.manifest import Manifest, load_manifest
 from modelguard.run_report import load_report
 
-DEFAULT_POLICIES = Path(__file__).resolve().parent.parent / "policies"
+
+
+def default_policies_dir(package_dir: Path) -> Path:
+    """The policies shipped inside the installed package, else the checkout's.
+
+    A built wheel carries modelguard/policies/ (copied at build time), so the
+    policy version always matches the package version. Running from a source
+    checkout or editable install, the top-level policies/ is used instead.
+    """
+    packaged = package_dir / "policies"
+    checkout = package_dir.parent / "policies"
+    if packaged.is_dir() or not checkout.is_dir():
+        return packaged  # if neither exists, the gate reports the missing directory
+    return checkout
+
+
+DEFAULT_POLICIES = default_policies_dir(Path(__file__).resolve().parent)
 
 EXIT_ALLOW, EXIT_DENY, EXIT_ERROR = 0, 1, 2
 
