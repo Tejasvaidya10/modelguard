@@ -24,3 +24,13 @@ def write_yaml(path: Path, data: dict[str, Any]) -> Path:
 @pytest.fixture
 def golden_manifest_dict() -> dict[str, Any]:
     return copy.deepcopy(yaml.safe_load((EXAMPLES / "model.yaml").read_text()))
+
+
+def write_json(path: Path, data: dict[str, Any]) -> Path:
+    path.write_text(json.dumps(data))
+    return path
+
+
+@pytest.fixture
+def golden_report_dict() -> dict[str, Any]:
+    return json.loads((EXAMPLES / "report.json").read_text())
