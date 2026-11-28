@@ -1,5 +1,7 @@
 # ModelGuard
 
+[![ci](https://github.com/Tejasvaidya10/modelguard/actions/workflows/ci.yml/badge.svg)](https://github.com/Tejasvaidya10/modelguard/actions/workflows/ci.yml)
+
 A policy-as-code release gate that decides whether a machine learning model may be
 promoted to production. It's modeled on how banks control model risk (**SR 11-7-style**:
 inspired by the guidance, not certified compliant).
@@ -33,7 +35,8 @@ opa: 1.23.0
 ```
 
 Add `--format json` for machine-readable output, or `--policies <dir>` to use a different
-policy directory.
+policy directory. An installed ModelGuard ships its own copy of `policies/`, so the policy
+version always matches the package version.
 
 ## Demo: models the gate refuses
 
