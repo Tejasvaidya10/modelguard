@@ -1,0 +1,28 @@
+{
+  "tiers": {
+    "1": {
+      "min_auc": 0.85,
+      "max_psi": 0.10,
+      "required_docs": ["intended_use", "out_of_scope"],
+      "requires_validator": true,
+      "required_fairness_checks": ["approval_rate_parity"]
+    },
+    "2": {
+      "min_auc": 0.80,
+      "max_psi": 0.20,
+      "required_docs": ["intended_use"],
+      "requires_validator": true,
+      "required_fairness_checks": []
+    },
+    "3": {
+      "min_auc": 0.70,
+      "max_psi": 0.25,
+      "required_docs": ["intended_use"],
+      "requires_validator": false,
+      "required_fairness_checks": []
+    }
+  },
+  "fairness_floors": {
+    "approval_rate_parity": 0.80
+  }
+}
