@@ -8,3 +8,6 @@ dist/
 build/
 *.egg-info/
 .env
+
+# Superpowers process docs (specs, plans) stay local
+docs/superpowers/
