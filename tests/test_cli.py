@@ -13,7 +13,7 @@ M = str(EXAMPLES / "model.yaml")
 R = str(EXAMPLES / "report.json")
 VAR = EXAMPLES / "variants"
 
-DEPENDENT = ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness"]
+DEPENDENT = ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness", "evaluation"]
 
 VARIANTS = [
     (str(VAR / "owner-is-validator.model.yaml"), R, "separation_of_duties"),
@@ -22,6 +22,8 @@ VARIANTS = [
     (M, str(VAR / "missing-psi.report.json"), "drift"),
     (M, str(VAR / "hash-mismatch.report.json"), "data_integrity"),
     (M, str(VAR / "missing-fairness.report.json"), "fairness"),
+    (M, str(VAR / "missing-threshold.report.json"), "evaluation"),
+    (M, str(VAR / "flag-rate-too-high.report.json"), "performance"),
 ]
 
 
@@ -47,11 +49,28 @@ def test_json_format(capsys):
     payload = json.loads(capsys.readouterr().out)
     assert set(payload) == {
         "allow", "model", "violations", "rules_evaluated", "rules_skipped",
-        "effective_thresholds", "policy_digest", "opa_version",
+        "checks_skipped", "evaluation_context", "effective_thresholds", "policy_digest", "opa_version",
     }
+    assert payload["evaluation_context"]["decision_threshold"] == 0.34
     assert payload["allow"] is True
     assert payload["model"] == {"name": "sentrynet-fraud", "version": "1.4.0", "risk_tier": 1}
     assert payload["violations"] == []
+
+
+def test_golden_text_shows_threshold_and_columns(capsys):
+    main(["check", "--manifest", M, "--report", R])
+    out = capsys.readouterr().out
+    assert ("threshold: 0.34 (method=min_expected_cost, cost_fn=100.0, cost_fp=5.0, "
+            "selected_on=last 20% of the training data by TransactionDT)") in out
+    assert "columns: label isFraud, segments card6" in out
+
+
+def test_missing_threshold_text(capsys):
+    assert main(["check", "--manifest", M, "--report", str(VAR / "missing-threshold.report.json")]) == 1
+    out = capsys.readouterr().out
+    assert ("– skipped (no valid decision threshold): performance.recall_at_threshold, "
+            "performance.flag_rate, fairness.approval_rate_parity") in out
+    assert "threshold: missing" in out
 
 
 def test_json_format_deny_lists_violations(capsys):

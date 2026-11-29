@@ -67,3 +67,32 @@ def make_fake_opa(
     )
     script.chmod(0o755)
     return str(script)
+
+
+def wait_for_text(path: Path, seconds: float = 15) -> str:
+    """Poll for a file a child process writes; return its stripped text."""
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if path.exists() and path.read_text().strip():
+            return path.read_text().strip()
+        time.sleep(0.05)
+    raise AssertionError(f"{path} never appeared")
+
+
+def process_gone(pid: int, seconds: float = 3) -> bool:
+    """True once `pid` no longer exists; kills it if it outlives the wait."""
+    import os
+    import signal
+    import time
+
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    os.kill(pid, signal.SIGKILL)  # don't leave it behind for the next test
+    return False

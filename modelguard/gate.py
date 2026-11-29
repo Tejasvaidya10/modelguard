@@ -8,9 +8,7 @@ nothing but a literal `allow: true` with zero violations counts as allow.
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -18,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from modelguard.errors import GateError
+from modelguard.hashing import digest_tree
 from modelguard.manifest import Manifest
 from modelguard.run_report import RunReport
 
@@ -34,11 +33,25 @@ class Violation:
 
 
 @dataclass(frozen=True)
+class SkippedCheck:
+    """A check the policy could not run, e.g. recall without a decision threshold."""
+
+    rule: str
+    check: str
+    reason: str
+
+
+EVALUATION_CONTEXT_KEYS = frozenset({"label_column", "segment_column", "decision_threshold", "threshold_selection"})
+
+
+@dataclass(frozen=True)
 class Decision:
     allow: bool
     violations: tuple[Violation, ...]
     rules_evaluated: tuple[str, ...]
     rules_skipped: tuple[str, ...]
+    checks_skipped: tuple[SkippedCheck, ...] = ()
+    evaluation_context: dict[str, Any] = field(default_factory=dict)
     effective_thresholds: dict[str, float] = field(default_factory=dict)
     policy_digest: str = ""
     opa_version: str = ""
@@ -58,27 +71,10 @@ def opa_version(opa_bin: str = "opa") -> str:
 
 def policy_digest(policies_dir: Path) -> str:
     """sha256 over (relative path, contents) of exactly the files the eval loads."""
-    policies_dir = Path(policies_dir)
-    if not policies_dir.is_dir():
-        raise GateError(f"policies path must be a directory: {policies_dir}")
-    files: list[Path] = []
-    for root, dirs, names in os.walk(policies_dir):
-        for name in dirs + names:
-            entry = Path(root, name)
-            # OPA follows symlinks but a digest of link targets could silently
-            # change; reject them so the digest always describes what ran.
-            if entry.is_symlink():
-                raise GateError(f"symlinks are not allowed in the policies directory: {entry}")
-        files += [Path(root, n) for n in names if _is_policy_file(n)]
-    h = hashlib.sha256()
-    for path in sorted(files, key=lambda p: p.relative_to(policies_dir).as_posix()):
-        rel = path.relative_to(policies_dir).as_posix()
-        try:
-            data = path.read_bytes()
-        except OSError as e:
-            raise GateError(f"cannot read policy file {path} ({e.strerror or e})") from e
-        h.update(f"{rel}\0{len(data)}\0".encode() + data)
-    return f"sha256:{h.hexdigest()}"
+    # OPA follows symlinks, but digest_tree rejects them so the digest always
+    # describes what ran.
+    digest, _ = digest_tree(policies_dir, _is_policy_file, label="policies", error=GateError)
+    return digest
 
 
 def evaluate(manifest: Manifest, report: RunReport, policies_dir: Path, opa_bin: str = "opa") -> Decision:
@@ -117,16 +113,45 @@ def parse_decision(value: Any, *, digest: str, version: str) -> Decision:
     if not isinstance(thresholds, dict):
         raise GateError("policy decision has malformed `effective_thresholds`")
     violations = tuple(Violation(rule=v["rule"], msg=v["msg"]) for v in violations_raw)
+    checks_skipped = _checks_skipped(value)
+    context = _evaluation_context(value)
     return Decision(
-        # Literal True only, and never with violations present.
-        allow=value.get("allow") is True and not violations,
+        # Literal True only, and never with violations or skipped checks present:
+        # a skipped check was never verified.
+        allow=value.get("allow") is True and not violations and not checks_skipped,
         violations=violations,
         rules_evaluated=rules_evaluated,
         rules_skipped=rules_skipped,
+        checks_skipped=checks_skipped,
+        evaluation_context=context,
         effective_thresholds=thresholds,
         policy_digest=digest,
         opa_version=version,
     )
+
+
+def _checks_skipped(value: dict[str, Any]) -> tuple[SkippedCheck, ...]:
+    items = value.get("checks_skipped")
+    fields = ("rule", "check", "reason")
+    if not isinstance(items, list) or not all(
+        isinstance(i, dict) and all(isinstance(i.get(f), str) for f in fields) for i in items
+    ):
+        raise GateError("policy decision has malformed `checks_skipped`")
+    return tuple(SkippedCheck(i["rule"], i["check"], i["reason"]) for i in items)
+
+
+def _evaluation_context(value: dict[str, Any]) -> dict[str, Any]:
+    ctx = value.get("evaluation_context")
+    threshold = ctx.get("decision_threshold") if isinstance(ctx, dict) else None
+    if (
+        not isinstance(ctx, dict)
+        or set(ctx) != EVALUATION_CONTEXT_KEYS
+        or not all(isinstance(ctx[k], str | None) for k in ("label_column", "segment_column"))
+        or not (threshold is None or (isinstance(threshold, int | float) and not isinstance(threshold, bool)))
+        or not isinstance(ctx["threshold_selection"], dict | None)
+    ):
+        raise GateError("policy decision has malformed `evaluation_context`")
+    return ctx
 
 
 def _is_policy_file(name: str) -> bool:

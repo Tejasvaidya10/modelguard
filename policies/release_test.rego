@@ -13,6 +13,7 @@ decide(inp) := d if {
 all_rules := [
 	"tier_config", "tier_floor", "performance", "drift",
 	"separation_of_duties", "documentation", "data_integrity", "fairness",
+	"evaluation",
 ]
 
 # --- golden ---------------------------------------------------------------
@@ -26,7 +27,10 @@ test_golden_allows if {
 
 test_golden_effective_thresholds if {
 	d := decide(golden)
-	d.effective_thresholds == {"min_auc": 0.85, "max_psi": 0.10, "max_latency_ms_p95": 150}
+	d.effective_thresholds == {
+		"min_auc": 0.85, "max_psi": 0.10, "max_latency_ms_p95": 150,
+		"min_recall": 0.60, "max_flag_rate": 0.30,
+	}
 }
 
 test_rules_evaluated_order if {

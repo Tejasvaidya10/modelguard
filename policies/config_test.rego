@@ -18,7 +18,7 @@ retype(path, value) := json.patch(real_cfg, [{"op": "replace", "path": path, "va
 
 skipped(d) := {r | some r in d.rules_skipped}
 
-dependent := {"tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness"}
+dependent := {"tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness", "evaluation"}
 
 config_denied(d) if {
 	"tier_config" in rules(d)
@@ -65,6 +65,34 @@ test_wrong_type_requires_validator_denies if config_denied(decide_with(retype("/
 
 test_wrong_type_required_fairness_checks_denies if {
 	config_denied(decide_with(retype("/tiers/1/required_fairness_checks", "approval_rate_parity"), golden))
+}
+
+# --- Phase 2 tier keys and evaluation floors -------------------------------
+
+test_missing_min_recall_denies if config_denied(decide_with(without(["tiers/1/min_recall"]), golden))
+
+test_wrong_type_min_recall_denies if config_denied(decide_with(retype("/tiers/1/min_recall", "0.60"), golden))
+
+test_missing_max_flag_rate_denies if config_denied(decide_with(without(["tiers/1/max_flag_rate"]), golden))
+
+test_wrong_type_max_flag_rate_denies if config_denied(decide_with(retype("/tiers/1/max_flag_rate", "0.30"), golden))
+
+floor_keys := ["min_holdout_fraction", "min_holdout_rows", "min_holdout_positives", "min_segment_size", "max_excluded_segment_share"]
+
+test_missing_evaluation_floor_denies if {
+	every key in floor_keys {
+		config_denied(decide_with(without([sprintf("evaluation_floors/%s", [key])]), golden))
+	}
+}
+
+test_wrong_type_evaluation_floor_denies if {
+	every key in floor_keys {
+		config_denied(decide_with(retype(sprintf("/evaluation_floors/%s", [key]), "1"), golden))
+	}
+}
+
+test_missing_evaluation_floors_object_denies if {
+	config_denied(decide_with(without(["evaluation_floors"]), golden))
 }
 
 # --- fairness floors -------------------------------------------------------
@@ -142,6 +170,7 @@ fixture_b := variant([
 	rm("/manifest/model/out_of_scope"),
 	put("/report/data/dataset_hash", other_hash),
 	put("/report/fairness/approval_rate_parity", 0.1),
+	put("/report/evaluation/holdout_rows", 5),
 ])
 
 test_rules_evaluated_in_sync if {
@@ -153,4 +182,13 @@ test_rules_evaluated_in_sync if {
 # A config that isn't an object at all (e.g. a bad merge) must not fail open.
 test_non_object_config_denies if {
 	config_denied(decide_with(["not", "an", "object"], golden))
+}
+
+# Final review I3: the spec requires tier_config to deny a min_segment_size
+# that isn't a positive integer (the evaluator ignores it, so parity would go
+# missing and blame the model instead of the config).
+test_non_integer_min_segment_size_denies if {
+	every size in [0, -5, 1000.5] {
+		config_denied(decide_with(retype("/evaluation_floors/min_segment_size", size), golden))
+	}
 }

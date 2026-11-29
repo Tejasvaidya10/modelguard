@@ -19,6 +19,10 @@ class GateError(ModelGuardError):
     """The policy engine could not produce a trustworthy decision."""
 
 
+class PipelineError(ModelGuardError):
+    """A pipeline step failed (owner command, data, model, or MLflow)."""
+
+
 def describe_validation_error(path: Path, what: str, err: ValidationError) -> str:
     """Render pydantic errors as '<dotted.loc>: <msg>' lines under a header."""
     lines = [f"{path}: invalid {what}"]

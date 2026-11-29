@@ -5,24 +5,37 @@
       "max_psi": 0.10,
       "required_docs": ["intended_use", "out_of_scope"],
       "requires_validator": true,
-      "required_fairness_checks": ["approval_rate_parity"]
+      "required_fairness_checks": ["approval_rate_parity"],
+      "min_recall": 0.60,
+      "max_flag_rate": 0.30
     },
     "2": {
       "min_auc": 0.80,
       "max_psi": 0.20,
       "required_docs": ["intended_use"],
       "requires_validator": true,
-      "required_fairness_checks": []
+      "required_fairness_checks": [],
+      "min_recall": 0.50,
+      "max_flag_rate": 0.40
     },
     "3": {
       "min_auc": 0.70,
       "max_psi": 0.25,
       "required_docs": ["intended_use"],
       "requires_validator": false,
-      "required_fairness_checks": []
+      "required_fairness_checks": [],
+      "min_recall": 0.30,
+      "max_flag_rate": 0.50
     }
   },
   "fairness_floors": {
     "approval_rate_parity": 0.80
+  },
+  "evaluation_floors": {
+    "min_holdout_fraction": 0.20,
+    "min_holdout_rows": 10000,
+    "min_holdout_positives": 1000,
+    "min_segment_size": 1000,
+    "max_excluded_segment_share": 0.05
   }
 }

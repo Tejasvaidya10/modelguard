@@ -1,4 +1,4 @@
-"""`modelguard check`: render the policy decision and map it to an exit code.
+"""`modelguard check` and `modelguard run`: render the decision and map it to an exit code.
 
 The CLI never decides anything. Pass, fail, and skipped all come from the
 policy's decision. Exit codes: 0 allow, 1 deny, 2 invalid input or gate error.
@@ -7,13 +7,15 @@ policy's decision. Exit codes: 0 allow, 1 deny, 2 invalid input or gate error.
 from __future__ import annotations
 
 import argparse
-import json
+import os
+import signal
 import sys
 from pathlib import Path
 
 from modelguard.errors import ModelGuardError
-from modelguard.gate import Decision, evaluate
-from modelguard.manifest import Manifest, load_manifest
+from modelguard.gate import evaluate
+from modelguard.manifest import load_manifest
+from modelguard.render import render_json, render_markdown, render_text
 from modelguard.run_report import load_report
 
 
@@ -39,6 +41,8 @@ EXIT_ALLOW, EXIT_DENY, EXIT_ERROR = 0, 1, 2
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command == "run":
+        return _run(args)
     try:
         manifest = load_manifest(args.manifest)
         report = load_report(args.report)
@@ -54,43 +58,49 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_ALLOW if decision.allow else EXIT_DENY
 
 
-def render_text(decision: Decision, manifest: Manifest) -> str:
-    m = manifest.model
-    lines = [f"{'ALLOW' if decision.allow else 'DENY'}  {m.name} {m.version}  (tier {m.risk_tier})", ""]
-
-    order = {rule: i for i, rule in enumerate(decision.rules_evaluated)}
-    violations = sorted(decision.violations, key=lambda v: order.get(v.rule, len(order)))
-    width = max((len(v.rule) for v in violations), default=0)
-    lines += [f"  ✗ {v.rule.ljust(width)}  {v.msg}" for v in violations]
-
-    if decision.rules_skipped:
-        lines.append(f"  – skipped: {', '.join(decision.rules_skipped)}")
-
-    failed = {v.rule for v in decision.violations}
-    skipped = set(decision.rules_skipped)
-    passed = [r for r in decision.rules_evaluated if r not in failed and r not in skipped]
-    if passed:
-        lines.append("  " + "  ".join(f"✓ {r}" for r in passed))
-
-    lines += ["", f"policy digest: {decision.policy_digest}", f"opa: {decision.opa_version}"]
-    return "\n".join(lines)
+def _terminated(signum: int, frame: object) -> None:
+    # Turn SIGTERM (CI cancellation, `kill`) into an exception, so the owner
+    # command runner kills its process group on the way out instead of
+    # leaving it running. The exit code is 128 + signal: never allow or deny.
+    raise SystemExit(128 + signum)
 
 
-def render_json(decision: Decision, manifest: Manifest) -> str:
-    m = manifest.model
-    return json.dumps(
-        {
-            "allow": decision.allow,
-            "model": {"name": m.name, "version": m.version, "risk_tier": m.risk_tier},
-            "violations": [{"rule": v.rule, "msg": v.msg} for v in decision.violations],
-            "rules_evaluated": list(decision.rules_evaluated),
-            "rules_skipped": list(decision.rules_skipped),
-            "effective_thresholds": decision.effective_thresholds,
-            "policy_digest": decision.policy_digest,
-            "opa_version": decision.opa_version,
-        },
-        indent=2,
-    )
+def _run(args: argparse.Namespace) -> int:
+    commit = os.environ.get("MODELGUARD_COMMIT") or "unknown"
+    signal.signal(signal.SIGTERM, _terminated)
+    try:
+        # Imported here so `modelguard check` never loads the pipeline dependencies.
+        from modelguard.pipeline import run_pipeline
+
+        result = run_pipeline(
+            args.manifest, args.workdir, policies_dir=args.policies, register=args.register, commit=commit
+        )
+        render = render_json if args.format == "json" else render_text
+        output = render(result.decision, result.manifest)
+        summary = render_markdown(result.decision, result.manifest, result.report, commit)
+    except ModelGuardError as e:
+        print(f"error: {e}", file=sys.stderr)
+        _append_summary(f"## ModelGuard: ERROR\n\n```\n{e}\n```\n")
+        return EXIT_ERROR
+    except Exception as e:  # noqa: BLE001 - a crash must never exit 1 ("denied")
+        print(f"error: unexpected {type(e).__name__}: {e}", file=sys.stderr)
+        _append_summary(f"## ModelGuard: ERROR\n\n```\nunexpected {type(e).__name__}: {e}\n```\n")
+        return EXIT_ERROR
+    print(output)
+    _append_summary(summary)
+    return EXIT_ALLOW if result.decision.allow else EXIT_DENY
+
+
+def _append_summary(markdown: str) -> None:
+    """Best effort: the job summary is a convenience and must never change the exit code."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(markdown)
+    except OSError as e:
+        print(f"warning: cannot write the job summary to {path} ({e.strerror or e})", file=sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -104,4 +114,14 @@ def _parser() -> argparse.ArgumentParser:
         help="policy directory (default: the policies/ shipped with ModelGuard)",
     )
     check.add_argument("--format", choices=["text", "json"], default="text")
+
+    run = sub.add_parser("run", help="Fetch, train, evaluate independently, gate, and record in MLflow.")
+    run.add_argument("--manifest", required=True, type=Path, help="path to model.yaml (commands run from its directory)")
+    run.add_argument("--workdir", required=True, type=Path, help="empty or new directory for data, logs, and reports")
+    run.add_argument("--register", action="store_true", help="register and promote the model if the gate allows")
+    run.add_argument(
+        "--policies", type=Path, default=DEFAULT_POLICIES,
+        help="policy directory (default: the policies/ shipped with ModelGuard)",
+    )
+    run.add_argument("--format", choices=["text", "json"], default="text")
     return parser

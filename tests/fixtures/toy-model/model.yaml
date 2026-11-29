@@ -1,0 +1,35 @@
+# ModelGuard self-test fixture: a tiny model repo run through the real pipeline.
+model:
+  name: toy-model
+  version: 0.1.0
+  owner: toy-owner
+  validator: toy-validator
+  intended_use: "ModelGuard self-test fixture"
+  risk_tier: 3
+
+data:
+  training_dataset: synthetic://toy
+  dataset_hash: "sha256:1ac65639923b22a758a26c064f7b449f101ea6f282a62ff338f94a86b4bea43d"
+  contains_pii: false
+
+requirements:
+  min_auc: 0.70
+  max_psi: 0.25
+  max_latency_ms_p95: 500
+  min_recall: 0.30
+  fairness_checks: [approval_rate_parity]
+
+monitoring:
+  drift_metric: psi
+  alert_threshold: 0.25
+  rollback_on_alert: true
+
+training:
+  fetch: uv run python toy.py fetch
+  features: uv run python toy.py features
+  train: uv run python toy.py train
+
+evaluation:
+  label_column: y
+  split: {method: temporal, time_column: t, train_fraction: 0.7}
+  fairness_segment_column: seg

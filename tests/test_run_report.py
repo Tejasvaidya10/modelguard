@@ -8,10 +8,20 @@ from modelguard.run_report import load_report
 
 GOLDEN_OPA_INPUT = {
     "model": {"name": "sentrynet-fraud", "version": "1.4.0"},
-    "metrics": {"auc": 0.91, "latency_ms_p95": 120.0},
+    "metrics": {"auc": 0.91, "latency_ms_p95": 120.0, "recall_at_threshold": 0.76, "flag_rate": 0.17},
     "drift": {"psi": 0.07},
     "data": {"dataset_hash": "sha256:" + "4e7d" * 16},
     "fairness": {"approval_rate_parity": 0.93},
+    "evaluation": {
+        "decision_threshold": 0.34,
+        "threshold_selection": {
+            "method": "min_expected_cost", "cost_fp": 5.0, "cost_fn": 100.0,
+            "selected_on": "last 20% of the training data by TransactionDT",
+        },
+        "holdout_rows": 177162, "holdout_positives": 6125, "train_rows": 413378,
+        "label_column": "isFraud", "segment_column": "card6",
+        "min_segment_size": 1000, "excluded_segment_share": 0.0042,
+    },
 }
 
 
@@ -130,3 +140,65 @@ def test_null_fairness_value_becomes_missing(tmp_path, golden_report_dict):
     golden_report_dict["fairness"]["approval_rate_parity"] = None
     out = load_report(write_json(tmp_path / "r.json", golden_report_dict)).to_opa_input()
     assert "approval_rate_parity" not in out.get("fairness", {})
+
+
+# --- Phase 2: evaluation section and threshold metrics ----------------------
+
+
+def _load(tmp_path, data):
+    return load_report(write_json(tmp_path / "r.json", data))
+
+
+def test_example_report_evaluation_section():
+    r = load_report(EXAMPLES / "report.json")
+    assert r.evaluation.decision_threshold == 0.34
+    assert r.evaluation.holdout_rows == 177162
+    assert r.evaluation.threshold_selection["cost_fn"] == 100.0
+    assert r.metrics.recall_at_threshold == 0.76
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("holdout_rows", 1.5),
+        ("holdout_rows", "10"),
+        ("holdout_rows", True),
+        ("decision_threshold", 1.5),
+        ("decision_threshold", "0.34"),
+        ("excluded_segment_share", 1.2),
+        ("min_segment_size", 0),
+    ],
+)
+def test_evaluation_field_types(tmp_path, golden_report_dict, field, value):
+    golden_report_dict["evaluation"][field] = value
+    with pytest.raises(InputError, match=f"evaluation.{field}"):
+        _load(tmp_path, golden_report_dict)
+
+
+def test_threshold_selection_rejects_nested(tmp_path, golden_report_dict):
+    golden_report_dict["evaluation"]["threshold_selection"] = {"method": "x", "weights": {"fp": 1}}
+    with pytest.raises(InputError, match="threshold_selection"):
+        _load(tmp_path, golden_report_dict)
+
+
+def test_threshold_selection_accepts_scalars(tmp_path, golden_report_dict):
+    selection = {"method": "fixed", "value": 0.5, "rounds": 3, "tuned": False, "note": "n"}
+    golden_report_dict["evaluation"]["threshold_selection"] = selection
+    assert _load(tmp_path, golden_report_dict).to_opa_input()["evaluation"]["threshold_selection"] == selection
+
+
+def test_missing_evaluation_passes_through(tmp_path, golden_report_dict):
+    del golden_report_dict["evaluation"]
+    assert "evaluation" not in _load(tmp_path, golden_report_dict).to_opa_input()
+
+
+def test_evaluation_extras_allowed(tmp_path, golden_report_dict):
+    golden_report_dict["evaluation"]["segments"] = [{"value": "a", "rows": 3}]
+    out = _load(tmp_path, golden_report_dict).to_opa_input()
+    assert out["evaluation"]["segments"] == [{"value": "a", "rows": 3}]
+
+
+def test_recall_out_of_range_rejected(tmp_path, golden_report_dict):
+    golden_report_dict["metrics"]["recall_at_threshold"] = 1.1
+    with pytest.raises(InputError, match="metrics.recall_at_threshold"):
+        _load(tmp_path, golden_report_dict)

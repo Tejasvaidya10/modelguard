@@ -5,7 +5,9 @@
   },
   "metrics": {
     "auc": 0.91,
-    "latency_ms_p95": 120
+    "latency_ms_p95": 120,
+    "recall_at_threshold": 0.76,
+    "flag_rate": 0.17
   },
   "drift": {
     "psi": 0.07
@@ -15,5 +17,21 @@
   },
   "fairness": {
     "approval_rate_parity": 0.93
+  },
+  "evaluation": {
+    "decision_threshold": 0.34,
+    "threshold_selection": {
+      "method": "min_expected_cost",
+      "cost_fp": 5.0,
+      "cost_fn": 100.0,
+      "selected_on": "last 20% of the training data by TransactionDT"
+    },
+    "holdout_rows": 177162,
+    "holdout_positives": 6125,
+    "train_rows": 413378,
+    "label_column": "isFraud",
+    "segment_column": "card6",
+    "min_segment_size": 1000,
+    "excluded_segment_share": 0.0042
   }
 }
