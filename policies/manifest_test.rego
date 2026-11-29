@@ -83,6 +83,22 @@ test_fairness_checks_not_a_list_denies if {
 	"fairness" in rules(d)
 }
 
+test_manifest_min_recall_missing_denies if {
+	d := decide(variant([rm("/manifest/requirements/min_recall")]))
+	"tier_floor" in rules(d)
+	d.effective_thresholds.min_recall == 0.60 # report still judged against the floor
+}
+
+test_manifest_train_fraction_missing_denies if {
+	"evaluation" in rules(decide(variant([rm("/manifest/evaluation/split/train_fraction")])))
+}
+
+test_manifest_evaluation_section_missing_denies if {
+	d := decide(variant([rm("/manifest/evaluation")]))
+	"evaluation" in rules(d)
+	d.evaluation_context.label_column == null
+}
+
 test_fractional_tier_denies if {
 	"tier_config" in rules(decide(variant([put("/manifest/model/risk_tier", 3.7)])))
 }

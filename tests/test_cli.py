@@ -13,7 +13,7 @@ M = str(EXAMPLES / "model.yaml")
 R = str(EXAMPLES / "report.json")
 VAR = EXAMPLES / "variants"
 
-DEPENDENT = ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness"]
+DEPENDENT = ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness", "evaluation"]
 
 VARIANTS = [
     (str(VAR / "owner-is-validator.model.yaml"), R, "separation_of_duties"),

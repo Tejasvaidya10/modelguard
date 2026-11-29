@@ -54,11 +54,12 @@ tier_value(key) := config_value(["tiers", tier_key, key])
 rules_evaluated := [
 	"tier_config", "tier_floor", "performance", "drift",
 	"separation_of_duties", "documentation", "data_integrity", "fairness",
+	"evaluation",
 ]
 
 # Rules that need the risk config. When the config is broken, any of these
 # that found no violation is reported as skipped: it was never really checked.
-dependent_rules := ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness"]
+dependent_rules := ["tier_floor", "performance", "drift", "separation_of_duties", "documentation", "fairness", "evaluation"]
 
 violated := {v.rule | some v in violations}
 
@@ -79,6 +80,8 @@ decision := {
 	"violations": [v | some v in violations],
 	"rules_evaluated": rules_evaluated,
 	"rules_skipped": rules_skipped,
+	"checks_skipped": checks_skipped,
+	"evaluation_context": evaluation_context,
 	"effective_thresholds": effective_thresholds,
 }
 
@@ -130,6 +133,25 @@ effective_threshold["max_psi"] := maximum if {
 	is_number(maximum)
 }
 
+effective_threshold["min_recall"] := max([declared, minimum]) if {
+	declared := value_at(["manifest", "requirements", "min_recall"])
+	minimum := tier_value("min_recall")
+	is_number(declared)
+	is_number(minimum)
+}
+
+effective_threshold["min_recall"] := minimum if {
+	not number_at(["manifest", "requirements", "min_recall"])
+	minimum := tier_value("min_recall")
+	is_number(minimum)
+}
+
+# Risk-only: there is no manifest field for the flag rate.
+effective_threshold["max_flag_rate"] := limit if {
+	limit := tier_value("max_flag_rate")
+	is_number(limit)
+}
+
 effective_threshold["max_latency_ms_p95"] := limit if {
 	limit := value_at(["manifest", "requirements", "max_latency_ms_p95"])
 	is_number(limit)
@@ -150,7 +172,7 @@ config_errors contains msg if {
 
 config_errors contains msg if {
 	is_object(config_value(["tiers", tier_key]))
-	some key in ["min_auc", "max_psi"]
+	some key in ["min_auc", "max_psi", "min_recall", "max_flag_rate"]
 	not is_number(tier_value(key))
 	msg := sprintf("Tier %v config missing numeric %v", [tier_key, key])
 }
@@ -174,6 +196,13 @@ config_errors contains msg if {
 	msg := sprintf("No fairness floor configured for %v", [check])
 }
 
+# Risk-owned, the same at every tier, so always required.
+config_errors contains msg if {
+	some key in evaluation_floor_keys
+	not is_number(floor_value(key))
+	msg := sprintf("Risk config missing numeric evaluation_floors.%v", [key])
+}
+
 violations contains {"rule": "tier_config", "msg": msg} if {
 	some msg in config_errors
 }
@@ -181,7 +210,7 @@ violations contains {"rule": "tier_config", "msg": msg} if {
 # --- tier_floor: the manifest may not be looser than its tier ---------------
 
 violations contains {"rule": "tier_floor", "msg": msg} if {
-	some key in ["min_auc", "max_psi"]
+	some key in ["min_auc", "max_psi", "min_recall"]
 	not number_at(["manifest", "requirements", key])
 	msg := sprintf("Manifest requirements.%v missing or not a number", [key])
 }
@@ -202,6 +231,15 @@ violations contains {"rule": "tier_floor", "msg": msg} if {
 	is_number(floor)
 	declared > floor
 	msg := sprintf("Manifest max_psi %v is looser than tier %v floor %v", [declared, manifest.model.risk_tier, floor])
+}
+
+violations contains {"rule": "tier_floor", "msg": msg} if {
+	declared := manifest.requirements.min_recall
+	floor := tier.min_recall
+	is_number(declared)
+	is_number(floor)
+	declared < floor
+	msg := sprintf("Manifest min_recall %v is looser than tier %v floor %v", [declared, manifest.model.risk_tier, floor])
 }
 
 # --- performance ------------------------------------------------------------
@@ -234,6 +272,42 @@ violations contains {"rule": "performance", "msg": msg} if {
 	is_number(limit)
 	latency > limit
 	msg := sprintf("p95 latency %vms exceeds limit %vms", [latency, limit])
+}
+
+# Recall and flag rate are measured at the decision threshold. Without a
+# valid threshold they are skipped (see checks_skipped); the missing
+# threshold itself is the one violation, under `evaluation`.
+violations contains {"rule": "performance", "msg": "Recall at threshold missing from report (metrics.recall_at_threshold)"} if {
+	threshold_ok
+	not number_at(["report", "metrics", "recall_at_threshold"])
+}
+
+violations contains {"rule": "performance", "msg": msg} if {
+	threshold_ok
+	recall := report.metrics.recall_at_threshold
+	required := effective_thresholds.min_recall
+	is_number(recall)
+	is_number(required)
+	recall < required
+	msg := sprintf("Recall %v at threshold %v below required %v", [recall, report.evaluation.decision_threshold, required])
+}
+
+violations contains {"rule": "performance", "msg": "Flag rate missing from report (metrics.flag_rate)"} if {
+	threshold_ok
+	not number_at(["report", "metrics", "flag_rate"])
+}
+
+violations contains {"rule": "performance", "msg": msg} if {
+	threshold_ok
+	rate := report.metrics.flag_rate
+	limit := effective_thresholds.max_flag_rate
+	is_number(rate)
+	is_number(limit)
+	rate > limit
+	msg := sprintf(
+		"Flag rate %v at threshold %v exceeds tier %v limit %v",
+		[rate, report.evaluation.decision_threshold, manifest.model.risk_tier, limit],
+	)
 }
 
 # --- drift ------------------------------------------------------------------
@@ -326,16 +400,154 @@ violations contains {"rule": "fairness", "msg": "Manifest requirements.fairness_
 
 violations contains {"rule": "fairness", "msg": msg} if {
 	some check in fairness_checks_to_run
+	not skipped_for_threshold(check)
 	not number_at(["report", "fairness", check])
 	msg := sprintf("%v result missing from report (fairness.%v)", [check, check])
 }
 
 violations contains {"rule": "fairness", "msg": msg} if {
 	some check in fairness_checks_to_run
+	not skipped_for_threshold(check)
 	value := report.fairness[check]
 	floor := cfg.fairness_floors[check]
 	is_number(value)
 	is_number(floor)
 	value < floor
 	msg := sprintf("%v %v below floor %v", [check, value, floor])
+}
+
+# Segment sizes don't depend on the threshold, so this runs even without one.
+violations contains {"rule": "fairness", "msg": "Excluded segment share missing from report (evaluation.excluded_segment_share)"} if {
+	count(fairness_checks_to_run) > 0
+	not number_at(["report", "evaluation", "excluded_segment_share"])
+}
+
+violations contains {"rule": "fairness", "msg": msg} if {
+	count(fairness_checks_to_run) > 0
+	share := report.evaluation.excluded_segment_share
+	limit := floor_value("max_excluded_segment_share")
+	is_number(share)
+	is_number(limit)
+	share > limit
+	msg := sprintf("Segments below the minimum size hold %v of holdout rows, above the %v limit", [share, limit])
+}
+
+# --- evaluation: was the model evaluated in a way the result can be trusted? -
+
+violations contains {"rule": "evaluation", "msg": "Manifest evaluation.split.train_fraction missing or not a number"} if {
+	not number_at(["manifest", "evaluation", "split", "train_fraction"])
+}
+
+# 1 - 0.8 is not exactly 0.2 in binary floating point; allow a 1e-9 tolerance.
+violations contains {"rule": "evaluation", "msg": msg} if {
+	train_fraction := value_at(["manifest", "evaluation", "split", "train_fraction"])
+	minimum := floor_value("min_holdout_fraction")
+	is_number(train_fraction)
+	is_number(minimum)
+	1 - train_fraction < minimum - 0.000000001
+	msg := sprintf(
+		"Holdout share %v is below the %v floor (evaluation.split.train_fraction %v)",
+		[1 - train_fraction, minimum, train_fraction],
+	)
+}
+
+violations contains {"rule": "evaluation", "msg": "Holdout rows missing from report (evaluation.holdout_rows)"} if {
+	not number_at(["report", "evaluation", "holdout_rows"])
+}
+
+violations contains {"rule": "evaluation", "msg": msg} if {
+	rows := report.evaluation.holdout_rows
+	minimum := floor_value("min_holdout_rows")
+	is_number(rows)
+	is_number(minimum)
+	rows < minimum
+	msg := sprintf("Holdout has %v rows, below the %v floor", [rows, minimum])
+}
+
+violations contains {"rule": "evaluation", "msg": "Holdout positives missing from report (evaluation.holdout_positives)"} if {
+	not number_at(["report", "evaluation", "holdout_positives"])
+}
+
+violations contains {"rule": "evaluation", "msg": msg} if {
+	positives := report.evaluation.holdout_positives
+	minimum := floor_value("min_holdout_positives")
+	is_number(positives)
+	is_number(minimum)
+	positives < minimum
+	msg := sprintf("Holdout has %v positive cases, below the %v floor", [positives, minimum])
+}
+
+violations contains {"rule": "evaluation", "msg": "Decision threshold missing or not strictly between 0 and 1 (evaluation.decision_threshold)"} if {
+	not threshold_ok
+}
+
+violations contains {"rule": "evaluation", "msg": "Threshold selection criterion missing (evaluation.threshold_selection.method)"} if {
+	not threshold_selection_ok
+}
+
+# --- threshold helpers, skipped checks, evaluation context ------------------
+
+floor_value(key) := config_value(["evaluation_floors", key])
+
+evaluation_floor_keys := [
+	"min_holdout_fraction", "min_holdout_rows", "min_holdout_positives",
+	"min_segment_size", "max_excluded_segment_share",
+]
+
+threshold_ok if {
+	t := value_at(["report", "evaluation", "decision_threshold"])
+	is_number(t)
+	t > 0
+	t < 1
+}
+
+threshold_selection_ok if {
+	selection := value_at(["report", "evaluation", "threshold_selection"])
+	is_object(selection)
+	non_blank(object.get(selection, "method", null))
+}
+
+threshold_reason := "no valid decision threshold"
+
+# Fairness checks computed at the decision threshold: skipped (not violated) without one.
+threshold_fairness_checks := {"approval_rate_parity"}
+
+skipped_for_threshold(check) if {
+	check in threshold_fairness_checks
+	not threshold_ok
+}
+
+# Safe to skip: a check is skipped only when `evaluation` has already denied.
+checks_skipped := array.concat(
+	[{"rule": "performance", "check": c, "reason": threshold_reason} |
+		not threshold_ok
+		some c in ["recall_at_threshold", "flag_rate"]
+	],
+	[{"rule": "fairness", "check": c, "reason": threshold_reason} |
+		some c in sort(fairness_checks_to_run)
+		skipped_for_threshold(c)
+	],
+)
+
+string_or_null(path) := v if {
+	v := value_at(path)
+	is_string(v)
+} else := null
+
+number_or_null(path) := v if {
+	v := value_at(path)
+	is_number(v)
+} else := null
+
+object_or_null(path) := v if {
+	v := value_at(path)
+	is_object(v)
+} else := null
+
+# What the validator needs to judge the evaluation, on every decision.
+evaluation_context := {
+	"label_column": string_or_null(["manifest", "evaluation", "label_column"]),
+	"segment_column": string_or_null(["manifest", "evaluation", "fairness_segment_column"]),
+	"decision_threshold": number_or_null(["report", "evaluation", "decision_threshold"]),
+	"threshold_selection": object_or_null(["report", "evaluation", "threshold_selection"]),
 }
