@@ -122,3 +122,83 @@ def test_deeply_nested_manifest_rejected(tmp_path):
     path.write_text("[" * 100_000 + "]" * 100_000)
     with pytest.raises(InputError):
         load_manifest(path)
+
+
+# --- Phase 2: training and evaluation sections ------------------------------
+
+
+def _load(tmp_path, data):
+    return load_manifest(write_yaml(tmp_path / "m.yaml", data))
+
+
+def test_example_manifest_has_phase2_sections():
+    m = load_manifest(EXAMPLES / "model.yaml")
+    assert m.requirements.min_recall == 0.60
+    assert m.training.train == "uv run sentrynet-train"
+    assert m.evaluation.split.train_fraction == 0.7
+    assert m.evaluation.fairness_segment_column == "card6"
+
+
+@pytest.mark.parametrize("section", ["training", "evaluation"])
+def test_phase2_section_required(golden_manifest_dict, tmp_path, section):
+    del golden_manifest_dict[section]
+    with pytest.raises(InputError, match=section):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_min_recall_required(golden_manifest_dict, tmp_path):
+    del golden_manifest_dict["requirements"]["min_recall"]
+    with pytest.raises(InputError, match="requirements.min_recall"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_min_recall_out_of_range(golden_manifest_dict, tmp_path):
+    golden_manifest_dict["requirements"]["min_recall"] = 1.2
+    with pytest.raises(InputError, match="requirements.min_recall"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_manifest_segment_size_rejected(golden_manifest_dict, tmp_path):
+    # Risk owns the segment size; a manifest may not declare one.
+    golden_manifest_dict["evaluation"]["min_segment_size"] = 1000
+    with pytest.raises(InputError, match="min_segment_size"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_manifest_decision_threshold_rejected(golden_manifest_dict, tmp_path):
+    # The threshold is a training output, never a manifest setting.
+    golden_manifest_dict["requirements"]["decision_threshold"] = 0.34
+    with pytest.raises(InputError, match="decision_threshold"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+@pytest.mark.parametrize("fraction", [0, 1, 1.5, -0.1])
+def test_train_fraction_bounds(golden_manifest_dict, tmp_path, fraction):
+    golden_manifest_dict["evaluation"]["split"]["train_fraction"] = fraction
+    with pytest.raises(InputError, match="evaluation.split.train_fraction"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_split_method_must_be_temporal(golden_manifest_dict, tmp_path):
+    golden_manifest_dict["evaluation"]["split"]["method"] = "random"
+    with pytest.raises(InputError, match="evaluation.split.method"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+@pytest.mark.parametrize("step", ["fetch", "features", "train"])
+def test_blank_training_command_rejected(golden_manifest_dict, tmp_path, step):
+    golden_manifest_dict["training"][step] = "  "
+    with pytest.raises(InputError, match=f"training.{step}"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_blank_label_column_rejected(golden_manifest_dict, tmp_path):
+    golden_manifest_dict["evaluation"]["label_column"] = ""
+    with pytest.raises(InputError, match="evaluation.label_column"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_opa_input_includes_evaluation():
+    opa = load_manifest(EXAMPLES / "model.yaml").to_opa_input()
+    assert opa["evaluation"]["split"] == {"method": "temporal", "time_column": "TransactionDT", "train_fraction": 0.7}
+    assert opa["requirements"]["min_recall"] == 0.60

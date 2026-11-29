@@ -68,8 +68,50 @@ class Requirements(BaseModel):
     min_auc: float = Field(ge=0, le=1)
     max_psi: float = Field(ge=0)
     max_latency_ms_p95: float = Field(gt=0)
+    # Recall at the model's own decision threshold; may be stricter than the tier floor.
+    min_recall: float = Field(ge=0, le=1)
     # Items are lax only so YAML strings convert to the enum; unknown names still fail.
     fairness_checks: list[Annotated[FairnessCheck, Strict(False)]] = Field(default_factory=list)
+
+
+def _not_blank(v: str) -> str:
+    if not v.strip():
+        raise ValueError("must not be blank")
+    return v
+
+
+class Training(BaseModel):
+    """Owner commands, run with `sh -c` from the manifest's directory, in order."""
+
+    model_config = _STRICT
+
+    fetch: str
+    features: str
+    train: str
+
+    _commands_not_blank = field_validator("fetch", "features", "train")(_not_blank)
+
+
+class Split(BaseModel):
+    model_config = _STRICT
+
+    method: Literal["temporal"]
+    time_column: str
+    train_fraction: float = Field(gt=0, lt=1)
+
+    _time_column_not_blank = field_validator("time_column")(_not_blank)
+
+
+class Evaluation(BaseModel):
+    """How ModelGuard evaluates the model. The segment size floor is risk-owned, not here."""
+
+    model_config = _STRICT
+
+    label_column: str
+    split: Split
+    fairness_segment_column: str
+
+    _columns_not_blank = field_validator("label_column", "fairness_segment_column")(_not_blank)
 
 
 class Monitoring(BaseModel):
@@ -87,6 +129,8 @@ class Manifest(BaseModel):
     data: DataInfo
     requirements: Requirements
     monitoring: Monitoring
+    training: Training
+    evaluation: Evaluation
 
     def to_opa_input(self) -> dict[str, Any]:
         return self.model_dump(mode="json", exclude_none=True)

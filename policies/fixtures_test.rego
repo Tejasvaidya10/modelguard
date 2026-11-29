@@ -19,7 +19,7 @@ golden := {
 			"risk_tier": 1,
 		},
 		"data": {
-			"training_dataset": "s3://datasets/ieee-cis/v3",
+			"training_dataset": "kaggle://competitions/ieee-fraud-detection",
 			"dataset_hash": golden_hash,
 			"contains_pii": false,
 		},
@@ -27,6 +27,7 @@ golden := {
 			"min_auc": 0.85,
 			"max_psi": 0.10,
 			"max_latency_ms_p95": 150,
+			"min_recall": 0.60,
 			"fairness_checks": ["approval_rate_parity"],
 		},
 		"monitoring": {
@@ -34,13 +35,39 @@ golden := {
 			"alert_threshold": 0.25,
 			"rollback_on_alert": true,
 		},
+		"training": {
+			"fetch": "uv run sentrynet-fetch",
+			"features": "uv run sentrynet-features",
+			"train": "uv run sentrynet-train",
+		},
+		"evaluation": {
+			"label_column": "isFraud",
+			"split": {"method": "temporal", "time_column": "TransactionDT", "train_fraction": 0.7},
+			"fairness_segment_column": "card6",
+		},
 	},
 	"report": {
 		"model": {"name": "sentrynet-fraud", "version": "1.4.0"},
-		"metrics": {"auc": 0.91, "latency_ms_p95": 120},
+		"metrics": {"auc": 0.91, "latency_ms_p95": 120, "recall_at_threshold": 0.76, "flag_rate": 0.17},
 		"drift": {"psi": 0.07},
 		"data": {"dataset_hash": golden_hash},
 		"fairness": {"approval_rate_parity": 0.93},
+		"evaluation": {
+			"decision_threshold": 0.34,
+			"threshold_selection": {
+				"method": "min_expected_cost",
+				"cost_fp": 5.0,
+				"cost_fn": 100.0,
+				"selected_on": "last 20% of the training data by TransactionDT",
+			},
+			"holdout_rows": 177162,
+			"holdout_positives": 6125,
+			"train_rows": 413378,
+			"label_column": "isFraud",
+			"segment_column": "card6",
+			"min_segment_size": 1000,
+			"excluded_segment_share": 0.0042,
+		},
 	},
 }
 

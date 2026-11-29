@@ -33,6 +33,8 @@ class Metrics(BaseModel):
 
     auc: float | None = Field(default=None, ge=0, le=1)
     latency_ms_p95: float | None = Field(default=None, ge=0)
+    recall_at_threshold: float | None = Field(default=None, ge=0, le=1)
+    flag_rate: float | None = Field(default=None, ge=0, le=1)
 
 
 class Drift(BaseModel):
@@ -47,6 +49,22 @@ class ReportData(BaseModel):
     dataset_hash: str | None = Field(default=None, pattern=SHA256)
 
 
+class ReportEvaluation(BaseModel):
+    """How the evaluation was done: the threshold, its origin, the holdout, and segments."""
+
+    model_config = _LENIENT_PRESENCE
+
+    decision_threshold: float | None = Field(default=None, ge=0, le=1)
+    threshold_selection: dict[str, str | int | float | bool] | None = None
+    holdout_rows: int | None = Field(default=None, ge=0)
+    holdout_positives: int | None = Field(default=None, ge=0)
+    train_rows: int | None = Field(default=None, ge=0)
+    label_column: str | None = None
+    segment_column: str | None = None
+    min_segment_size: int | None = Field(default=None, ge=1)
+    excluded_segment_share: float | None = Field(default=None, ge=0, le=1)
+
+
 class RunReport(BaseModel):
     model_config = _LENIENT_PRESENCE
 
@@ -54,6 +72,7 @@ class RunReport(BaseModel):
     metrics: Metrics | None = None
     drift: Drift | None = None
     data: ReportData | None = None
+    evaluation: ReportEvaluation | None = None
     # null = "couldn't compute" = missing (policy deny), not malformed (exit 2).
     fairness: dict[str, FairnessValue | None] | None = None
 
