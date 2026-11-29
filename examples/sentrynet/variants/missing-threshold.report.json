@@ -1,0 +1,36 @@
+{
+  "model": {
+    "name": "sentrynet-fraud",
+    "version": "1.4.0"
+  },
+  "metrics": {
+    "auc": 0.91,
+    "latency_ms_p95": 120,
+    "recall_at_threshold": 0.76,
+    "flag_rate": 0.17
+  },
+  "drift": {
+    "psi": 0.07
+  },
+  "data": {
+    "dataset_hash": "sha256:4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d"
+  },
+  "fairness": {
+    "approval_rate_parity": 0.93
+  },
+  "evaluation": {
+    "threshold_selection": {
+      "method": "min_expected_cost",
+      "cost_fp": 5.0,
+      "cost_fn": 100.0,
+      "selected_on": "last 20% of the training data by TransactionDT"
+    },
+    "holdout_rows": 177162,
+    "holdout_positives": 6125,
+    "train_rows": 413378,
+    "label_column": "isFraud",
+    "segment_column": "card6",
+    "min_segment_size": 1000,
+    "excluded_segment_share": 0.0042
+  }
+}

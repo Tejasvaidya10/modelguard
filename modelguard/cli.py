@@ -7,13 +7,13 @@ policy's decision. Exit codes: 0 allow, 1 deny, 2 invalid input or gate error.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 from modelguard.errors import ModelGuardError
-from modelguard.gate import Decision, evaluate
-from modelguard.manifest import Manifest, load_manifest
+from modelguard.gate import evaluate
+from modelguard.manifest import load_manifest
+from modelguard.render import render_json, render_text
 from modelguard.run_report import load_report
 
 
@@ -52,45 +52,6 @@ def main(argv: list[str] | None = None) -> int:
     render = render_json if args.format == "json" else render_text
     print(render(decision, manifest))
     return EXIT_ALLOW if decision.allow else EXIT_DENY
-
-
-def render_text(decision: Decision, manifest: Manifest) -> str:
-    m = manifest.model
-    lines = [f"{'ALLOW' if decision.allow else 'DENY'}  {m.name} {m.version}  (tier {m.risk_tier})", ""]
-
-    order = {rule: i for i, rule in enumerate(decision.rules_evaluated)}
-    violations = sorted(decision.violations, key=lambda v: order.get(v.rule, len(order)))
-    width = max((len(v.rule) for v in violations), default=0)
-    lines += [f"  ✗ {v.rule.ljust(width)}  {v.msg}" for v in violations]
-
-    if decision.rules_skipped:
-        lines.append(f"  – skipped: {', '.join(decision.rules_skipped)}")
-
-    failed = {v.rule for v in decision.violations}
-    skipped = set(decision.rules_skipped)
-    passed = [r for r in decision.rules_evaluated if r not in failed and r not in skipped]
-    if passed:
-        lines.append("  " + "  ".join(f"✓ {r}" for r in passed))
-
-    lines += ["", f"policy digest: {decision.policy_digest}", f"opa: {decision.opa_version}"]
-    return "\n".join(lines)
-
-
-def render_json(decision: Decision, manifest: Manifest) -> str:
-    m = manifest.model
-    return json.dumps(
-        {
-            "allow": decision.allow,
-            "model": {"name": m.name, "version": m.version, "risk_tier": m.risk_tier},
-            "violations": [{"rule": v.rule, "msg": v.msg} for v in decision.violations],
-            "rules_evaluated": list(decision.rules_evaluated),
-            "rules_skipped": list(decision.rules_skipped),
-            "effective_thresholds": decision.effective_thresholds,
-            "policy_digest": decision.policy_digest,
-            "opa_version": decision.opa_version,
-        },
-        indent=2,
-    )
 
 
 def _parser() -> argparse.ArgumentParser:

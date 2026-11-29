@@ -33,11 +33,25 @@ class Violation:
 
 
 @dataclass(frozen=True)
+class SkippedCheck:
+    """A check the policy could not run, e.g. recall without a decision threshold."""
+
+    rule: str
+    check: str
+    reason: str
+
+
+EVALUATION_CONTEXT_KEYS = frozenset({"label_column", "segment_column", "decision_threshold", "threshold_selection"})
+
+
+@dataclass(frozen=True)
 class Decision:
     allow: bool
     violations: tuple[Violation, ...]
     rules_evaluated: tuple[str, ...]
     rules_skipped: tuple[str, ...]
+    checks_skipped: tuple[SkippedCheck, ...] = ()
+    evaluation_context: dict[str, Any] = field(default_factory=dict)
     effective_thresholds: dict[str, float] = field(default_factory=dict)
     policy_digest: str = ""
     opa_version: str = ""
@@ -99,16 +113,45 @@ def parse_decision(value: Any, *, digest: str, version: str) -> Decision:
     if not isinstance(thresholds, dict):
         raise GateError("policy decision has malformed `effective_thresholds`")
     violations = tuple(Violation(rule=v["rule"], msg=v["msg"]) for v in violations_raw)
+    checks_skipped = _checks_skipped(value)
+    context = _evaluation_context(value)
     return Decision(
-        # Literal True only, and never with violations present.
-        allow=value.get("allow") is True and not violations,
+        # Literal True only, and never with violations or skipped checks present:
+        # a skipped check was never verified.
+        allow=value.get("allow") is True and not violations and not checks_skipped,
         violations=violations,
         rules_evaluated=rules_evaluated,
         rules_skipped=rules_skipped,
+        checks_skipped=checks_skipped,
+        evaluation_context=context,
         effective_thresholds=thresholds,
         policy_digest=digest,
         opa_version=version,
     )
+
+
+def _checks_skipped(value: dict[str, Any]) -> tuple[SkippedCheck, ...]:
+    items = value.get("checks_skipped")
+    fields = ("rule", "check", "reason")
+    if not isinstance(items, list) or not all(
+        isinstance(i, dict) and all(isinstance(i.get(f), str) for f in fields) for i in items
+    ):
+        raise GateError("policy decision has malformed `checks_skipped`")
+    return tuple(SkippedCheck(i["rule"], i["check"], i["reason"]) for i in items)
+
+
+def _evaluation_context(value: dict[str, Any]) -> dict[str, Any]:
+    ctx = value.get("evaluation_context")
+    threshold = ctx.get("decision_threshold") if isinstance(ctx, dict) else None
+    if (
+        not isinstance(ctx, dict)
+        or set(ctx) != EVALUATION_CONTEXT_KEYS
+        or not all(isinstance(ctx[k], str | None) for k in ("label_column", "segment_column"))
+        or not (threshold is None or (isinstance(threshold, int | float) and not isinstance(threshold, bool)))
+        or not isinstance(ctx["threshold_selection"], dict | None)
+    ):
+        raise GateError("policy decision has malformed `evaluation_context`")
+    return ctx
 
 
 def _is_policy_file(name: str) -> bool:

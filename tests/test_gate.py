@@ -7,7 +7,7 @@ import pytest
 
 from conftest import EXAMPLES, POLICIES, copy_policies, make_fake_opa
 from modelguard.errors import GateError
-from modelguard.gate import evaluate, parse_decision, policy_digest
+from modelguard.gate import SkippedCheck, evaluate, parse_decision, policy_digest
 from modelguard.manifest import load_manifest
 from modelguard.run_report import load_report
 
@@ -22,6 +22,13 @@ VALID_VALUE = {
     "violations": [],
     "rules_evaluated": ["tier_config"],
     "rules_skipped": [],
+    "checks_skipped": [],
+    "evaluation_context": {
+        "label_column": "isFraud",
+        "segment_column": "card6",
+        "decision_threshold": 0.34,
+        "threshold_selection": {"method": "min_expected_cost"},
+    },
     "effective_thresholds": {},
 }
 
@@ -135,6 +142,76 @@ def test_allow_true_with_violations_is_deny():
 def test_malformed_decision_raises(value):
     with pytest.raises(GateError):
         parse_decision(value, digest="sha256:x", version="1.23.0")
+
+
+SKIP = {"rule": "performance", "check": "flag_rate", "reason": "no valid decision threshold"}
+
+
+def test_parse_checks_skipped():
+    d = parse_decision(dict(VALID_VALUE, checks_skipped=[SKIP]), digest="sha256:x", version="1.23.0")
+    assert d.checks_skipped == (SkippedCheck("performance", "flag_rate", "no valid decision threshold"),)
+
+
+def test_parse_evaluation_context():
+    d = parse_decision(VALID_VALUE, digest="sha256:x", version="1.23.0")
+    assert d.evaluation_context["decision_threshold"] == 0.34
+    assert d.evaluation_context["threshold_selection"] == {"method": "min_expected_cost"}
+
+
+def _without(key):
+    return {k: v for k, v in VALID_VALUE.items() if k != key}
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _without("checks_skipped"),
+        dict(VALID_VALUE, checks_skipped="x"),
+        dict(VALID_VALUE, checks_skipped=[{"rule": 1, "check": "c", "reason": "r"}]),
+        dict(VALID_VALUE, checks_skipped=[{"rule": "r"}]),
+    ],
+    ids=["missing", "str", "non-str-rule", "missing-keys"],
+)
+def test_malformed_checks_skipped(value):
+    with pytest.raises(GateError, match="checks_skipped"):
+        parse_decision(value, digest="sha256:x", version="1.23.0")
+
+
+def _context(**changes):
+    ctx = dict(VALID_VALUE["evaluation_context"], **changes)
+    return dict(VALID_VALUE, evaluation_context=ctx)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        _without("evaluation_context"),
+        dict(VALID_VALUE, evaluation_context=[]),
+        dict(VALID_VALUE, evaluation_context={k: v for k, v in VALID_VALUE["evaluation_context"].items()
+                                              if k != "segment_column"}),
+        _context(extra=1),
+        _context(decision_threshold="0.3"),
+        _context(decision_threshold=True),
+        _context(label_column=5),
+        _context(threshold_selection=[]),
+    ],
+    ids=["missing", "list", "dropped-key", "extra-key", "threshold-str", "threshold-bool",
+         "label-int", "selection-list"],
+)
+def test_malformed_evaluation_context(value):
+    with pytest.raises(GateError, match="evaluation_context"):
+        parse_decision(value, digest="sha256:x", version="1.23.0")
+
+
+def test_null_context_values_accepted():
+    value = _context(label_column=None, segment_column=None, decision_threshold=None, threshold_selection=None)
+    assert parse_decision(value, digest="sha256:x", version="1.23.0").evaluation_context["label_column"] is None
+
+
+def test_allow_false_when_checks_skipped():
+    # Belt on top of the policy: a skipped check means something wasn't verified.
+    d = parse_decision(dict(VALID_VALUE, checks_skipped=[SKIP]), digest="sha256:x", version="1.23.0")
+    assert d.allow is False
 
 
 def test_parse_carries_digest_and_version():
