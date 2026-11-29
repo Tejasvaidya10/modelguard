@@ -35,7 +35,7 @@ jobs:
           version: 1.23.0
 
       - name: Install
-        run: uv sync --locked
+        run: uv sync --locked --extra pipeline
 
       - name: Lint policies
         run: |
