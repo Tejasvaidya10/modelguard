@@ -208,3 +208,42 @@ def test_check_does_not_import_pipeline_deps():
         "assert not bad, bad"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# --- final review fixes (I1, I2, I4) ---------------------------------------------
+
+
+def test_unwritable_summary_never_turns_an_error_into_deny(tmp_path, monkeypatch):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "missing-dir" / "summary.md"))
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    assert _cli(_copy_toy(tmp_path / "toy"), tmp_path / "work") == 2
+
+
+def test_unwritable_summary_keeps_allow(toy, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "missing-dir" / "summary.md"))
+    assert _cli(toy, tmp_path / "work") == 0
+    assert "cannot write the job summary" in capsys.readouterr().err
+
+
+def test_sigterm_stops_owner_commands(tmp_path):
+    import os
+    import signal
+
+    from conftest import process_gone, wait_for_text
+
+    manifest = _copy_toy(tmp_path / "toy", **{"training.fetch": "sleep 60 & echo $! > child.pid; wait"})
+    env = {**os.environ, "MLFLOW_TRACKING_URI": f"sqlite:///{tmp_path}/mlflow.db"}
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "modelguard", "run", "--manifest", str(manifest), "--workdir", str(tmp_path / "work")],
+        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    pid = int(wait_for_text(tmp_path / "toy" / "child.pid", seconds=30))
+    proc.send_signal(signal.SIGTERM)
+    assert proc.wait(timeout=10) not in (0, 1)  # an interrupted run is never allow or deny
+    assert process_gone(pid), "owner command survived SIGTERM"
+
+
+def test_report_names_only_qualified_segments(allowed_run):
+    evaluation = json.loads(allowed_run.report_path.read_text())["evaluation"]
+    assert {s["value"] for s in evaluation["segments"]} == {"a", "b", "c"}
+    assert evaluation["excluded_segments"] == {"count": 0, "rows": 0}

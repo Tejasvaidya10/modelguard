@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import sys
 from pathlib import Path
 
@@ -57,8 +58,16 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_ALLOW if decision.allow else EXIT_DENY
 
 
+def _terminated(signum: int, frame: object) -> None:
+    # Turn SIGTERM (CI cancellation, `kill`) into an exception, so the owner
+    # command runner kills its process group on the way out instead of
+    # leaving it running. The exit code is 128 + signal: never allow or deny.
+    raise SystemExit(128 + signum)
+
+
 def _run(args: argparse.Namespace) -> int:
     commit = os.environ.get("MODELGUARD_COMMIT") or "unknown"
+    signal.signal(signal.SIGTERM, _terminated)
     try:
         # Imported here so `modelguard check` never loads the pipeline dependencies.
         from modelguard.pipeline import run_pipeline
@@ -66,6 +75,9 @@ def _run(args: argparse.Namespace) -> int:
         result = run_pipeline(
             args.manifest, args.workdir, policies_dir=args.policies, register=args.register, commit=commit
         )
+        render = render_json if args.format == "json" else render_text
+        output = render(result.decision, result.manifest)
+        summary = render_markdown(result.decision, result.manifest, result.report, commit)
     except ModelGuardError as e:
         print(f"error: {e}", file=sys.stderr)
         _append_summary(f"## ModelGuard: ERROR\n\n```\n{e}\n```\n")
@@ -74,17 +86,21 @@ def _run(args: argparse.Namespace) -> int:
         print(f"error: unexpected {type(e).__name__}: {e}", file=sys.stderr)
         _append_summary(f"## ModelGuard: ERROR\n\n```\nunexpected {type(e).__name__}: {e}\n```\n")
         return EXIT_ERROR
-    render = render_json if args.format == "json" else render_text
-    print(render(result.decision, result.manifest))
-    _append_summary(render_markdown(result.decision, result.manifest, result.report, commit))
+    print(output)
+    _append_summary(summary)
     return EXIT_ALLOW if result.decision.allow else EXIT_DENY
 
 
 def _append_summary(markdown: str) -> None:
+    """Best effort: the job summary is a convenience and must never change the exit code."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if path:
+    if not path:
+        return
+    try:
         with open(path, "a", encoding="utf-8") as f:
             f.write(markdown)
+    except OSError as e:
+        print(f"warning: cannot write the job summary to {path} ({e.strerror or e})", file=sys.stderr)
 
 
 def _parser() -> argparse.ArgumentParser:

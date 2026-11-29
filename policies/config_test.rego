@@ -183,3 +183,12 @@ test_rules_evaluated_in_sync if {
 test_non_object_config_denies if {
 	config_denied(decide_with(["not", "an", "object"], golden))
 }
+
+# Final review I3: the spec requires tier_config to deny a min_segment_size
+# that isn't a positive integer (the evaluator ignores it, so parity would go
+# missing and blame the model instead of the config).
+test_non_integer_min_segment_size_denies if {
+	every size in [0, -5, 1000.5] {
+		config_denied(decide_with(retype("/evaluation_floors/min_segment_size", size), golden))
+	}
+}

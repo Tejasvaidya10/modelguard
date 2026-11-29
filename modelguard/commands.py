@@ -61,6 +61,11 @@ def run_owner_command(
             raise PipelineError(
                 f"{step} command timed out after {timeout_s:g}s: {command}\n{_tail(stderr_log)}"
             ) from None
+        except BaseException:
+            # Ctrl-C or SIGTERM (raised as SystemExit by the CLI): the command
+            # is in its own session and won't see the signal, so stop it here.
+            _kill_group(proc)
+            raise
     if code != 0:
         raise PipelineError(f"{step} command failed (exit {code}): {command}\n{_tail(stderr_log)}")
     print(f"modelguard: {step}: done in {time.monotonic() - started:.0f}s", file=sys.stderr, flush=True)

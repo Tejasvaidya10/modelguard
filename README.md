@@ -8,7 +8,7 @@ inspired by the guidance, not certified compliant).
 
 Every model declares what it is in a `model.yaml` manifest. ModelGuard then fetches the
 training data, runs the owner's feature and training commands, and **computes every metric
-itself on a holdout the owner's code never sees**. [OPA](https://www.openpolicyagent.org/)
+itself on a holdout the owner's training code never sees**. [OPA](https://www.openpolicyagent.org/)
 policies decide, rule by rule, whether that model may ship. The minimum thresholds for each
 risk tier are owned by the risk function, not by the model owner. A manifest can set a
 stricter bar than its tier, never a looser one.
@@ -169,8 +169,10 @@ evaluation:
 5. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
    with an allow, registers the model.
 
-The owner's command output goes to log files, not the console, so nothing their code prints
-reaches CI logs through ModelGuard. The model environment needs Python 3.12 or newer.
+ModelGuard keeps the output of the owner's commands in log files in the workdir instead of
+printing it. When a command fails, only the last 20 lines of its stderr are shown, in the log
+and in the job summary. The model's own `predict` runs inside ModelGuard, so anything it
+prints does reach the console. The model environment needs Python 3.12 or newer.
 
 ### Running it locally
 
@@ -200,6 +202,13 @@ docker compose down -v
   commands run in the same job as ModelGuard, so determined code could read the holdout from
   disk or patch ModelGuard. Real isolation (separate jobs or runners, the holdout never on the
   owner's filesystem, signed artifacts) is the production answer and isn't built.
+- **Feature code sees every row.** The owner's `features` command runs over all of the raw
+  data, including the holdout period, before ModelGuard splits it. A feature that uses the
+  label or looks forward in time (target encoding, a scaler fit on all rows, a future-looking
+  window) would leak into the holdout, and the gate wouldn't notice. Label-based encodings
+  belong in `train`, which only gets the training split. The production answer is to split
+  the raw rows by time before features are built, with a fit/transform contract for feature
+  code.
 - **The segment column is still the owner's choice.** An owner could pick an attribute whose
   segments happen to look balanced. The risk floors only stop rows from being hidden in tiny
   segments. The column is shown on every decision for the validator to judge; the production

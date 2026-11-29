@@ -89,10 +89,12 @@ def test_parity_and_excluded_share():
     assert out["fairness"]["approval_rate_parity"] == pytest.approx(0.2)  # a: 1/5 approved, b: 4/4
     assert out["evaluation"]["excluded_segment_share"] == pytest.approx(0.1)  # "<missing>": 1 row
     assert out["evaluation"]["min_segment_size"] == 3
+    # Final review I4: only qualified segments (aggregates of >= min_segment_size
+    # rows) are named; small ones are summarized, never listed by raw value.
     segments = {s["value"]: s for s in out["evaluation"]["segments"]}
-    assert set(segments) == {"a", "b", "<missing>"}
-    assert segments["<missing>"]["qualified"] is False
-    assert segments["a"] == {"value": "a", "rows": 5, "qualified": True, "approval_rate": 0.2}
+    assert set(segments) == {"a", "b"}
+    assert segments["a"] == {"value": "a", "rows": 5, "approval_rate": 0.2}
+    assert out["evaluation"]["excluded_segments"] == {"count": 1, "rows": 1}
 
 
 def test_parity_missing_when_all_flagged():

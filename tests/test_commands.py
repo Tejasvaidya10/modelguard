@@ -64,3 +64,32 @@ def test_timeout_kills_process_group(tmp_path):
 def test_unknown_command_is_pipeline_error(tmp_path):
     with pytest.raises(PipelineError, match=r"exit 127"):
         _run(tmp_path, "definitely-not-a-command-xyz")
+
+
+RUNNER = '''
+import os, sys
+from pathlib import Path
+from modelguard.commands import run_owner_command
+d = Path(sys.argv[1])
+run_owner_command("train", "sleep 60 & echo $! > child.pid; wait", cwd=d,
+                  env=dict(os.environ), timeout_s=120, log_dir=d / "logs")
+'''
+
+
+def test_interrupt_kills_process_group(tmp_path):
+    # Final review I2: the owner's commands run in their own session, so Ctrl-C
+    # never reaches them; ModelGuard must kill the group on the way out.
+    import signal
+    import subprocess
+    import sys
+
+    from conftest import process_gone, wait_for_text
+
+    script = tmp_path / "runner.py"
+    script.write_text(RUNNER)
+    proc = subprocess.Popen([sys.executable, str(script), str(tmp_path)],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pid = int(wait_for_text(tmp_path / "child.pid"))
+    proc.send_signal(signal.SIGINT)
+    proc.wait(timeout=10)
+    assert process_gone(pid), "owner command survived Ctrl-C"

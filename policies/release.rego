@@ -203,6 +203,20 @@ config_errors contains msg if {
 	msg := sprintf("Risk config missing numeric evaluation_floors.%v", [key])
 }
 
+# The evaluator ignores a segment size that isn't a positive integer, which
+# would leave parity missing and blame the model instead of the config.
+config_errors contains msg if {
+	size := floor_value("min_segment_size")
+	is_number(size)
+	not positive_integer(size)
+	msg := sprintf("Risk config evaluation_floors.min_segment_size must be a positive integer, got %v", [size])
+}
+
+positive_integer(x) if {
+	x >= 1
+	floor(x) == x
+}
+
 violations contains {"rule": "tier_config", "msg": msg} if {
 	some msg in config_errors
 }

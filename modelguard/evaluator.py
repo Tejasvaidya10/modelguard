@@ -122,8 +122,13 @@ def evaluate_model(
 
     fairness: dict[str, Any] = {}
     if min_segment_size is not None:
-        segments, excluded_share, parity = _segments(holdout[segment_column], scores, t, min_segment_size)
-        evaluation.update(min_segment_size=min_segment_size, excluded_segment_share=excluded_share, segments=segments)
+        segments, excluded, excluded_share, parity = _segments(holdout[segment_column], scores, t, min_segment_size)
+        evaluation.update(
+            min_segment_size=min_segment_size,
+            excluded_segment_share=excluded_share,
+            segments=segments,
+            excluded_segments=excluded,
+        )
         if parity is not None:
             fairness["approval_rate_parity"] = parity
 
@@ -150,25 +155,31 @@ def _latency_p95(predict: Callable[[pd.DataFrame], Any], x: pd.DataFrame, rows: 
 
 def _segments(
     column: pd.Series, scores: np.ndarray, threshold: float | None, min_size: int
-) -> tuple[list[dict[str, Any]], float, float | None]:
+) -> tuple[list[dict[str, Any]], dict[str, int], float, float | None]:
+    """Qualified segments by value; segments below min_size only as a count and row total.
+
+    The report is uploaded publicly, so a raw value appears only when it names
+    an aggregate of at least min_size rows. A high-cardinality column never
+    turns into a per-value table of the training data.
+    """
     labels = column.astype(object).where(column.notna(), MISSING_SEGMENT).map(str).to_numpy()
     frame = pd.DataFrame({"segment": labels, "score": scores})
-    rows = []
-    excluded = 0
+    named = []
+    excluded = {"count": 0, "rows": 0}
     rates = []
     for value, group in frame.groupby("segment", sort=False):
-        qualified = len(group) >= min_size
-        entry: dict[str, Any] = {"value": value, "rows": len(group), "qualified": qualified}
+        if len(group) < min_size:
+            excluded["count"] += 1
+            excluded["rows"] += len(group)
+            continue
+        entry: dict[str, Any] = {"value": value, "rows": len(group)}
         if threshold is not None:
             rate = float((group["score"] < threshold).mean())
             entry["approval_rate"] = rate
-            if qualified:
-                rates.append(rate)
-        if not qualified:
-            excluded += len(group)
-        rows.append(entry)
-    rows.sort(key=lambda r: (-r["rows"], r["value"]))
+            rates.append(rate)
+        named.append(entry)
+    named.sort(key=lambda r: (-r["rows"], r["value"]))
     parity = None
     if threshold is not None and len(rates) >= 2 and max(rates) > 0:
         parity = min(rates) / max(rates)
-    return rows, excluded / len(frame), parity
+    return named, excluded, excluded["rows"] / len(frame), parity
