@@ -1,0 +1,19 @@
+# Runs the real reusable workflow (SeaweedFS, MLflow, nested uv run) on the
+# toy model repo in tests/fixtures/toy-model. No secrets: its data is synthetic.
+name: selftest
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  toy:
+    uses: ./.github/workflows/release.yml
+    with:
+      manifest: model.yaml
+      working_directory: tests/fixtures/toy-model
+      selftest: true
