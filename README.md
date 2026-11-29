@@ -6,16 +6,44 @@ A policy-as-code release gate that decides whether a machine learning model may 
 promoted to production. It's modeled on how banks control model risk (**SR 11-7-style**:
 inspired by the guidance, not certified compliant).
 
-Every model declares what it is in a `model.yaml` manifest. A training run produces a
-metrics report. [OPA](https://www.openpolicyagent.org/) policies then decide, rule by rule,
-whether that model may ship. The minimum thresholds for each risk tier are owned by the risk
-function, not by the model owner. A manifest can set a stricter bar than its tier, never a
-looser one.
+Every model declares what it is in a `model.yaml` manifest. ModelGuard then fetches the
+training data, runs the owner's feature and training commands, and **computes every metric
+itself on a holdout the owner's code never sees**. [OPA](https://www.openpolicyagent.org/)
+policies decide, rule by rule, whether that model may ship. The minimum thresholds for each
+risk tier are owned by the risk function, not by the model owner. A manifest can set a
+stricter bar than its tier, never a looser one.
 
-> **Status:** Phase 1 of 5 (manifest + policy gate). CI pipeline, audit log, deployment,
-> and drift rollback come in later phases. See [`ModelGuard.md`](ModelGuard.md).
+> **Status:** Phase 2 of 5 (reusable pipeline with independent validation). Audit log,
+> deployment, and drift rollback come in later phases. See [`ModelGuard.md`](ModelGuard.md).
 
-## Quickstart
+## Onboard a model repo: one file
+
+```yaml
+# .github/workflows/release.yml in the model repo
+name: release
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  modelguard:
+    uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.2
+    with:
+      manifest: model.yaml
+    secrets:
+      KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
+      KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
+```
+
+On a pull request the workflow fetches, trains, evaluates, and gates; a deny fails the check.
+On a push to `main` it does the same and, if the gate allows, registers the model in MLflow
+with the alias `production`. Each run writes the decision to the job summary and uploads
+`report.json` and `decision.json` (nothing else) as artifacts.
+[SentryNet](https://github.com/Tejasvaidya10/SentryNet) is the reference model repo.
+
+## Quickstart: gate a report by hand
 
 ```bash
 brew install opa          # OPA >= 1.0
@@ -28,9 +56,11 @@ uv run modelguard check \
 ```
 ALLOW  sentrynet-fraud 1.4.0  (tier 1)
 
-  ✓ tier_config  ✓ tier_floor  ✓ performance  ✓ drift  ✓ separation_of_duties  ✓ documentation  ✓ data_integrity  ✓ fairness
+  ✓ tier_config  ✓ tier_floor  ✓ performance  ✓ drift  ✓ separation_of_duties  ✓ documentation  ✓ data_integrity  ✓ fairness  ✓ evaluation
 
-policy digest: sha256:de01…
+threshold: 0.34 (method=min_expected_cost, cost_fn=100.0, cost_fp=5.0, selected_on=last 20% of the training data by TransactionDT)
+columns: label isFraud, segments card6
+policy digest: sha256:8be8…
 opa: 1.23.0
 ```
 
@@ -50,6 +80,8 @@ Each variant changes exactly one thing from the passing example.
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/missing-psi.report.json` | `drift` |
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/hash-mismatch.report.json` | `data_integrity` |
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/missing-fairness.report.json` | `fairness` |
+| `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/flag-rate-too-high.report.json` | `performance` |
+| `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/missing-threshold.report.json` | `evaluation` (recall, flag rate, and parity shown as skipped) |
 
 ## Exit codes
 
@@ -65,21 +97,26 @@ Each variant changes exactly one thing from the passing example.
 |---|---|
 | `tier_config` | The risk config can't support a decision (missing tier, missing or wrong-typed key, no floor for a fairness check) |
 | `tier_floor` | The manifest declares a threshold looser than its tier floor |
-| `performance` | AUC is below the effective minimum, p95 latency is over the limit, or either is missing |
+| `performance` | AUC is below the effective minimum, p95 latency is over the limit, recall at the model's threshold is below the minimum, the flag rate is over the tier cap, or any of these is missing |
 | `drift` | PSI is over the effective maximum, or missing |
 | `separation_of_duties` | The tier requires a validator and none is named, or the validator is the owner (at every tier) |
 | `documentation` | A field the tier requires (`intended_use`, `out_of_scope`) is missing or blank |
 | `data_integrity` | The report's dataset hash or model name/version doesn't match the manifest |
-| `fairness` | A tier-required or owner-declared fairness check is missing or below its floor |
+| `fairness` | A tier-required or owner-declared fairness check is missing or below its floor, or segments too small to count hold more than 5% of the holdout |
+| `evaluation` | The holdout is too small (share, rows, or positive cases), or the model carries no valid decision threshold or no record of how it was chosen |
 
 **Tier floors** live in [`policies/modelguard/config/data.json`](policies/modelguard/config/data.json)
 and only change through a reviewed policy change:
 
-| Tier | min AUC | max PSI | Required docs | Validator | Required fairness checks |
-|---|---|---|---|---|---|
-| 1 (high impact) | 0.85 | 0.10 | intended_use, out_of_scope | required | approval_rate_parity |
-| 2 | 0.80 | 0.20 | intended_use | required | none |
-| 3 (low impact) | 0.70 | 0.25 | intended_use | optional | none |
+| Tier | min AUC | max PSI | min recall | max flag rate | Required docs | Validator | Required fairness checks |
+|---|---|---|---|---|---|---|---|
+| 1 (high impact) | 0.85 | 0.10 | 0.60 | 0.30 | intended_use, out_of_scope | required | approval_rate_parity |
+| 2 | 0.80 | 0.20 | 0.50 | 0.40 | intended_use | required | none |
+| 3 (low impact) | 0.70 | 0.25 | 0.30 | 0.50 | intended_use | optional | none |
+
+Evaluation floors apply at every tier: a holdout of at least 20% of the data, 10,000 rows,
+and 1,000 positive cases; fairness segments of at least 1,000 holdout rows; and at most 5% of
+holdout rows in segments below that size.
 
 The effective threshold is always the stricter of the manifest's value and the tier floor.
 **Tightening a floor is meant to fail existing manifests**: owners must re-attest against
@@ -91,8 +128,65 @@ config is broken, rules that depend on it are shown as `– skipped`, never as p
 
 Every decision carries a `policy digest`: a sha256 over the paths and contents of exactly
 the policy files OPA evaluated, plus the OPA version, so the decision can be reproduced.
+Two more fields come with every decision:
 
-## Phase 1 limitations
+- `evaluation_context`: the label and segment columns, the decision threshold, and how the
+  threshold was chosen (for example `min_expected_cost` with `cost_fp` 5 and `cost_fn` 100).
+  This is what a validator needs to judge whether the evaluation itself was sound.
+- `checks_skipped`: checks that couldn't run. Without a valid threshold, recall, flag rate,
+  and parity are skipped rather than reported as extra violations. The missing threshold is
+  the one violation, so a skip can never lead to an allow.
+
+## Independent validation (`modelguard run`)
+
+The manifest tells ModelGuard how to get the data and train, and how to evaluate:
+
+```yaml
+training:            # run with `sh -c` from the manifest's directory, in order
+  fetch: uv run sentrynet-fetch        # writes raw CSVs into $MODELGUARD_RAW_DIR
+  features: uv run sentrynet-features  # writes $MODELGUARD_FEATURES_PATH (parquet)
+  train: uv run sentrynet-train        # reads $MODELGUARD_TRAIN_PATH, logs a pyfunc model,
+                                       # writes its URI to $MODELGUARD_MODEL_URI_FILE
+evaluation:
+  label_column: isFraud
+  split: {method: temporal, time_column: TransactionDT, train_fraction: 0.7}
+  fairness_segment_column: card6
+```
+
+`modelguard run` then:
+
+1. Runs `fetch`, and hashes the extracted CSVs itself (archives are ignored). The
+   `data_integrity` rule compares that hash with the manifest's.
+2. Runs `features`, then splits the result by time. The holdout goes into a private
+   directory that is never passed to the owner's commands.
+3. Runs `train` on the training split only. The model must carry its decision threshold,
+   and how it was chosen, as MLflow model metadata
+   (`decision_threshold`, `threshold_selection`), because the threshold has to be picked
+   without the holdout.
+4. Loads the model and computes everything gated: ROC-AUC, recall and flag rate at the
+   threshold, approval-rate parity across segments, score PSI between train and holdout, and
+   single-row p95 latency.
+5. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
+   with an allow, registers the model.
+
+The owner's command output goes to log files, not the console, so nothing their code prints
+reaches CI logs through ModelGuard. The model environment needs Python 3.12 or newer.
+
+### Running it locally
+
+```bash
+docker compose up -d --build --wait        # SeaweedFS (S3) + MLflow, as in CI
+export MLFLOW_TRACKING_URI=http://127.0.0.1:5000
+cd path/to/model-repo
+uv run --with "modelguard[pipeline] @ file:///path/to/modelguard" \
+  modelguard run --manifest model.yaml --workdir /tmp/modelguard-run
+docker compose down -v
+```
+
+`tests/fixtures/toy-model/` is a complete example model repo with synthetic data; the
+`selftest` workflow runs it through the real reusable workflow on every ModelGuard PR.
+
+## Limitations
 
 - **Separation of duties is string matching.** It catches `tejas.vaidya` vs
   `Tejas.Vaidya`, but not `tejas.vaidya` vs `tvaidya@bank.com`. A real system would resolve
@@ -102,8 +196,22 @@ the policy files OPA evaluated, plus the OPA version, so the decision can be rep
   `approval_rate_parity` (lowest group approval rate ÷ highest) is computed over a proxy
   segment: `card6` (debit vs. credit). For a fraud model, "approval" means the transaction
   was *not flagged*. This shows the control working. It is not a fair-lending analysis.
-- Reports are hand-written fixtures in Phase 1. Phase 2 generates them from real training
-  runs.
+- **Independence protects against honest mistakes, not a malicious owner.** The owner's
+  commands run in the same job as ModelGuard, so determined code could read the holdout from
+  disk or patch ModelGuard. Real isolation (separate jobs or runners, the holdout never on the
+  owner's filesystem, signed artifacts) is the production answer and isn't built.
+- **The segment column is still the owner's choice.** An owner could pick an attribute whose
+  segments happen to look balanced. The risk floors only stop rows from being hidden in tiny
+  segments. The column is shown on every decision for the validator to judge; the production
+  answer is a risk-owned list of required attributes per use case.
+- **Pull request checks are advisory against a malicious contributor.** A PR can edit its own
+  workflow file. The run on `main` is the authoritative one, and only it registers models.
+  Fork PRs fail closed: they get no secrets, so they can't fetch data.
+- **The trained model never leaves the run.** It can embed statistics from the training data
+  (SentryNet's merchant-risk encoder stores per-merchant fraud rates), so it's treated like
+  the data: never uploaded or cached.
+- **MLflow and SeaweedFS are created fresh for each run** and discarded at the end. Durable
+  storage arrives in Phase 3.
 
 ## Development
 

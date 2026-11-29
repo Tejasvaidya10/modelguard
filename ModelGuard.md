@@ -39,7 +39,7 @@ flowchart LR
     I --> J[Prometheus + Grafana]
     J -->|drift alert| K[Auto rollback<br/>to last approved version]
     K --> H
-    C <--> L[(MinIO<br/>artifacts + datasets)]
+    C <--> L[(SeaweedFS<br/>S3-compatible artifacts)]
 ```
 
 ## 4. Components
@@ -181,8 +181,8 @@ Include a `verify_chain.py` script that walks the table and proves integrity.
 | Language | Python (uv for tooling) |
 | Experiment tracking + registry | MLflow |
 | Policy engine | OPA / Rego, Conftest |
-| CI/CD | GitHub Actions + self-hosted runner on home server |
-| Object storage | MinIO (S3-compatible API) |
+| CI/CD | GitHub Actions on GitHub-hosted runners |
+| Object storage | SeaweedFS (S3-compatible API) |
 | Database | Postgres |
 | Orchestration | k3s on home server (kind on Mac for local dev) |
 | Infra as code | Terraform (Kubernetes + Helm providers) |
@@ -231,7 +231,7 @@ modelguard/
 | Phase | Scope | Done when |
 |---|---|---|
 | 1. Manifest + gate | Pydantic manifest schema, 4 to 6 Rego policies with tests, CLI that evaluates a manifest + metrics JSON | `modelguard check` prints allow/deny with reasons |
-| 2. Reusable pipeline | Shared GitHub Actions workflow, MLflow registration, MinIO artifacts | SentryNet repo onboards with one file; bad model fails the PR |
+| 2. Reusable pipeline | Shared GitHub Actions workflow, MLflow registration, SeaweedFS artifacts | SentryNet repo onboards with one file; bad model fails the PR |
 | 3. Audit + report | Hash-chained audit log, verify script, Markdown/PDF report | Every run produces a report and a verifiable audit row |
 | 4. Deploy + monitor | k3s + Helm + Terraform, FastAPI service, Prometheus/Grafana | Model served on home server with live dashboard |
 | 5. Drift rollback | Alert rule, rollback job, audit entry | Injected drift triggers automatic rollback end to end |
