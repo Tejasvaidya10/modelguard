@@ -8,9 +8,7 @@ nothing but a literal `allow: true` with zero violations counts as allow.
 from __future__ import annotations
 
 import fnmatch
-import hashlib
 import json
-import os
 import re
 import subprocess
 from dataclasses import dataclass, field
@@ -18,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from modelguard.errors import GateError
+from modelguard.hashing import digest_tree
 from modelguard.manifest import Manifest
 from modelguard.run_report import RunReport
 
@@ -58,27 +57,10 @@ def opa_version(opa_bin: str = "opa") -> str:
 
 def policy_digest(policies_dir: Path) -> str:
     """sha256 over (relative path, contents) of exactly the files the eval loads."""
-    policies_dir = Path(policies_dir)
-    if not policies_dir.is_dir():
-        raise GateError(f"policies path must be a directory: {policies_dir}")
-    files: list[Path] = []
-    for root, dirs, names in os.walk(policies_dir):
-        for name in dirs + names:
-            entry = Path(root, name)
-            # OPA follows symlinks but a digest of link targets could silently
-            # change; reject them so the digest always describes what ran.
-            if entry.is_symlink():
-                raise GateError(f"symlinks are not allowed in the policies directory: {entry}")
-        files += [Path(root, n) for n in names if _is_policy_file(n)]
-    h = hashlib.sha256()
-    for path in sorted(files, key=lambda p: p.relative_to(policies_dir).as_posix()):
-        rel = path.relative_to(policies_dir).as_posix()
-        try:
-            data = path.read_bytes()
-        except OSError as e:
-            raise GateError(f"cannot read policy file {path} ({e.strerror or e})") from e
-        h.update(f"{rel}\0{len(data)}\0".encode() + data)
-    return f"sha256:{h.hexdigest()}"
+    # OPA follows symlinks, but digest_tree rejects them so the digest always
+    # describes what ran.
+    digest, _ = digest_tree(policies_dir, _is_policy_file, label="policies", error=GateError)
+    return digest
 
 
 def evaluate(manifest: Manifest, report: RunReport, policies_dir: Path, opa_bin: str = "opa") -> Decision:
