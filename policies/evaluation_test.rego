@@ -143,6 +143,31 @@ test_holdout_positives_missing_denies if {
 	rules(decide(variant([rm("/report/evaluation/holdout_positives")]))) == {"evaluation"}
 }
 
+# The declared split can look fine while the realized one isn't: rows tied at
+# the cutoff go to train. 100000 / (100000 + 500000) = 0.1667 < 0.20.
+test_realized_holdout_share_below_floor_denies if {
+	d := decide(variant([
+		put("/report/evaluation/holdout_rows", 100000),
+		put("/report/evaluation/train_rows", 500000),
+	]))
+	rules(d) == {"evaluation"}
+	some v in d.violations
+	startswith(v.msg, "Realized holdout share")
+}
+
+# 100000 / (100000 + 400000) = 0.2 exactly passes.
+test_realized_holdout_share_at_floor_allows if {
+	d := decide(variant([
+		put("/report/evaluation/holdout_rows", 100000),
+		put("/report/evaluation/train_rows", 400000),
+	]))
+	d.allow == true
+}
+
+test_train_rows_missing_denies if {
+	rules(decide(variant([rm("/report/evaluation/train_rows")]))) == {"evaluation"}
+}
+
 # --- segments too small to count --------------------------------------------
 
 test_excluded_share_above_limit_denies if {

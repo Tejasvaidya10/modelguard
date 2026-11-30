@@ -465,6 +465,28 @@ violations contains {"rule": "evaluation", "msg": msg} if {
 	)
 }
 
+violations contains {"rule": "evaluation", "msg": "Training rows missing from report (evaluation.train_rows)"} if {
+	not number_at(["report", "evaluation", "train_rows"])
+}
+
+# The declared split can pass while the realized one doesn't: rows tied at the
+# cutoff go to train. Same 1e-9 tolerance as above.
+violations contains {"rule": "evaluation", "msg": msg} if {
+	holdout := report.evaluation.holdout_rows
+	train := report.evaluation.train_rows
+	minimum := floor_value("min_holdout_fraction")
+	is_number(holdout)
+	is_number(train)
+	is_number(minimum)
+	holdout + train > 0
+	share := holdout / (holdout + train)
+	share < minimum - 0.000000001
+	msg := sprintf(
+		"Realized holdout share %v is below the %v floor (%v holdout rows, %v training rows)",
+		[share, minimum, holdout, train],
+	)
+}
+
 violations contains {"rule": "evaluation", "msg": "Holdout rows missing from report (evaluation.holdout_rows)"} if {
 	not number_at(["report", "evaluation", "holdout_rows"])
 }
