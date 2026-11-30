@@ -12,7 +12,14 @@ import pytest
 from conftest import POLICIES
 from modelguard.drift import feature_psi_top, population_stability_index
 from modelguard.errors import PipelineError
-from modelguard.evaluator import ThresholdMeta, evaluate_model, read_threshold_meta, to_scores
+from modelguard.evaluator import (
+    EXCLUDED_NAMES_MAX,
+    ThresholdMeta,
+    _segments,
+    evaluate_model,
+    read_threshold_meta,
+    to_scores,
+)
 from modelguard.risk_config import read_min_segment_size
 
 # Holdout: 4 positives. At threshold 0.5 rows 0,1,2,4 are flagged: TP=3, FN=1, FP=1.
@@ -89,12 +96,13 @@ def test_parity_and_excluded_share():
     assert out["fairness"]["approval_rate_parity"] == pytest.approx(0.2)  # a: 1/5 approved, b: 4/4
     assert out["evaluation"]["excluded_segment_share"] == pytest.approx(0.1)  # "<missing>": 1 row
     assert out["evaluation"]["min_segment_size"] == 3
-    # Final review I4: only qualified segments (aggregates of >= min_segment_size
-    # rows) are named; small ones are summarized, never listed by raw value.
     segments = {s["value"]: s for s in out["evaluation"]["segments"]}
     assert set(segments) == {"a", "b"}
     assert segments["a"] == {"value": "a", "rows": 5, "approval_rate": 0.2}
-    assert out["evaluation"]["excluded_segments"] == {"count": 1, "rows": 1}
+    # Small segments are listed by name and size, without an approval rate.
+    assert out["evaluation"]["excluded_segments"] == {
+        "count": 1, "rows": 1, "values": [{"value": "<missing>", "rows": 1}], "unlisted": 0,
+    }
 
 
 def test_parity_missing_when_all_flagged():
@@ -106,6 +114,22 @@ def test_parity_missing_with_one_qualified_segment():
     out = _evaluate(min_segment_size=5)
     assert "approval_rate_parity" not in out["fairness"]
     assert out["evaluation"]["excluded_segment_share"] == pytest.approx(0.5)
+    # Listed largest first, then by name.
+    assert out["evaluation"]["excluded_segments"]["values"] == [
+        {"value": "b", "rows": 4}, {"value": "<missing>", "rows": 1},
+    ]
+
+
+def test_excluded_segment_names_are_capped():
+    # The report is public: a high-cardinality segment column must not turn
+    # into a list of every raw value.
+    column = pd.Series([f"v{i:02d}" for i in range(25)] + ["big"] * 30)
+    _, excluded, share, _ = _segments(column, np.full(len(column), 0.1), 0.5, 10)
+    assert excluded["count"] == 25 and excluded["rows"] == 25
+    assert len(excluded["values"]) == EXCLUDED_NAMES_MAX == 20
+    assert excluded["values"][0] == {"value": "v00", "rows": 1}
+    assert excluded["unlisted"] == 5
+    assert share == pytest.approx(25 / 55)
 
 
 def test_no_segment_size_omits_segments():

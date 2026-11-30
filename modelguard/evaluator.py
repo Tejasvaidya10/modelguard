@@ -23,6 +23,9 @@ from modelguard.drift import feature_psi_top, population_stability_index
 from modelguard.errors import PipelineError
 
 MISSING_SEGMENT = "<missing>"
+# Excluded segments are listed by name up to this many (largest first); the
+# report is public, so a high-cardinality column never becomes a value dump.
+EXCLUDED_NAMES_MAX = 20
 
 
 @dataclass(frozen=True)
@@ -155,22 +158,21 @@ def _latency_p95(predict: Callable[[pd.DataFrame], Any], x: pd.DataFrame, rows: 
 
 def _segments(
     column: pd.Series, scores: np.ndarray, threshold: float | None, min_size: int
-) -> tuple[list[dict[str, Any]], dict[str, int], float, float | None]:
-    """Qualified segments by value; segments below min_size only as a count and row total.
+) -> tuple[list[dict[str, Any]], dict[str, Any], float, float | None]:
+    """Qualified segments with their approval rates; excluded segments by name and size.
 
-    The report is uploaded publicly, so a raw value appears only when it names
-    an aggregate of at least min_size rows. A high-cardinality column never
-    turns into a per-value table of the training data.
+    Segments below min_size are listed largest first, without an approval rate,
+    up to EXCLUDED_NAMES_MAX names; any beyond that are only counted
+    ("unlisted"), since the report is uploaded publicly.
     """
     labels = column.astype(object).where(column.notna(), MISSING_SEGMENT).map(str).to_numpy()
     frame = pd.DataFrame({"segment": labels, "score": scores})
     named = []
-    excluded = {"count": 0, "rows": 0}
+    small = []
     rates = []
     for value, group in frame.groupby("segment", sort=False):
         if len(group) < min_size:
-            excluded["count"] += 1
-            excluded["rows"] += len(group)
+            small.append({"value": value, "rows": len(group)})
             continue
         entry: dict[str, Any] = {"value": value, "rows": len(group)}
         if threshold is not None:
@@ -179,7 +181,15 @@ def _segments(
             rates.append(rate)
         named.append(entry)
     named.sort(key=lambda r: (-r["rows"], r["value"]))
+    small.sort(key=lambda r: (-r["rows"], r["value"]))
+    excluded_rows = sum(r["rows"] for r in small)
+    excluded = {
+        "count": len(small),
+        "rows": excluded_rows,
+        "values": small[:EXCLUDED_NAMES_MAX],
+        "unlisted": max(0, len(small) - EXCLUDED_NAMES_MAX),
+    }
     parity = None
     if threshold is not None and len(rates) >= 2 and max(rates) > 0:
         parity = min(rates) / max(rates)
-    return named, excluded, excluded["rows"] / len(frame), parity
+    return named, excluded, excluded_rows / len(frame), parity
