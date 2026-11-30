@@ -149,6 +149,11 @@ test_excluded_share_above_limit_denies if {
 	rules(decide(variant([put("/report/evaluation/excluded_segment_share", 0.06)]))) == {"fairness"}
 }
 
+# The cap denies more than 5%; exactly 5% passes.
+test_excluded_share_at_limit_allows if {
+	decide(variant([put("/report/evaluation/excluded_segment_share", 0.05)])).allow == true
+}
+
 test_excluded_share_missing_denies if {
 	rules(decide(variant([rm("/report/evaluation/excluded_segment_share")]))) == {"fairness"}
 }
