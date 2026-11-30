@@ -84,6 +84,38 @@ Each variant changes exactly one thing from the passing example.
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/flag-rate-too-high.report.json` | `performance` |
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/missing-threshold.report.json` | `evaluation` (recall, flag rate, and parity shown as skipped) |
 
+## On real data: SentryNet
+
+[SentryNet](https://github.com/Tejasvaidya10/SentryNet) gates its fraud model through the
+reusable workflow on the IEEE-CIS data. Each row below is a real ModelGuard decision. Actions
+artifacts expire, so each run's `decision.json` and `report.json` are kept in
+[`docs/evidence/`](docs/evidence/).
+
+| Run | Change | Decision | AUC | Recall | Parity | PSI | Violations |
+|---|---|---|---|---|---|---|---|
+| [`main`](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335817709), merge of [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3) | sentrynet-fraud 1.1.0 | **ALLOW** | 0.885 | 0.739 | 0.855 | 0.005 | none |
+| [#4](https://github.com/Tejasvaidya10/SentryNet/pull/4) [demo] ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403)) | Train without the raw `V`/`C`/`D`/`card`/`addr` columns | **DENY** | 0.788 | 0.637 | 0.794 | 0.021 | performance (AUC < 0.85), fairness (parity < 0.80) |
+| [#5](https://github.com/Tejasvaidya10/SentryNet/pull/5) [demo] ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792)) | Validator set to the owner | **DENY** | 0.885 | 0.739 | 0.855 | 0.005 | separation_of_duties |
+| [#2](https://github.com/Tejasvaidya10/SentryNet/pull/2) ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46331228098)) | Make training reproducible | **DENY** | 0.882 | 0.743 | 0.848 | 0.159 | drift (PSI > 0.10) |
+
+Recall is measured at the model's own decision threshold, and PSI is score drift between the
+training split and the holdout.
+
+On the `main` run, ModelGuard registered the model and printed
+`registered sentrynet-fraud v1, alias production`. In Phase 2, MLflow runs inside each CI job,
+so the version is always v1; a persistent registry comes in Phase 3. Merges to `main` are
+human-approved by design: the gate can block a release, but only a person merges one.
+
+The two demos are draft PRs that fail on purpose and are never merged. #2 was a real catch:
+making SentryNet's training reproducible pushed score drift over the limit. The fix went into
+the model, not the gate: #3 stopped feeding the arbitrary Louvain community ids to the model
+as numbers, and score PSI fell to 0.005, which suggests they were driving it.
+
+**Known limitations.** Runs repeat exactly on one platform but differ slightly between macOS
+and the Linux runners ([#5](https://github.com/Tejasvaidya10/modelguard/issues/5)). Score PSI
+compares the model's scores on its own training rows with its holdout scores, which can
+overstate drift ([#4](https://github.com/Tejasvaidya10/modelguard/issues/4)).
+
 ## Exit codes
 
 | Code | Meaning |

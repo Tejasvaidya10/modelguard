@@ -1,0 +1,93 @@
+# Decision evidence
+
+Actions logs and artifacts expire. These are byte-for-byte copies of the `report.json` and
+`decision.json` artifacts from SentryNet runs, kept here so the record outlives them. Each
+folder is named after its run. Neither file contains data rows or the model: only metrics,
+counts, and the decision.
+
+| Folder | Run | Event | SentryNet commit | Model | Decision |
+|---|---|---|---|---|---|
+| [`sentrynet-main-46287268115`](sentrynet-main-46287268115/) | [46287268115](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46287268115) (attempt 2) | push to `main` (merge of [#1](https://github.com/Tejasvaidya10/SentryNet/pull/1)) | `ca1c730` | sentrynet-fraud 1.0.0, tier 1 | ALLOW; registered v1, alias `production` |
+| [`sentrynet-pr2-46331228098`](sentrynet-pr2-46331228098/) | [46331228098](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46331228098) | pull request [#2](https://github.com/Tejasvaidya10/SentryNet/pull/2) (closed, not merged) | `ce8ba25` | sentrynet-fraud 1.0.1, tier 1 | DENY: drift, score PSI 0.159 > 0.10 |
+| [`sentrynet-pr3-46334538791`](sentrynet-pr3-46334538791/) | [46334538791](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46334538791) | pull request [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3) | `7600233` | sentrynet-fraud 1.1.0, tier 1 | ALLOW |
+| [`sentrynet-main-46335817709`](sentrynet-main-46335817709/) | [46335817709](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335817709) | push to `main` (merge of [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3)) | `4aaba03` | sentrynet-fraud 1.1.0, tier 1 | ALLOW; registered v1, alias `production` |
+| [`sentrynet-pr4-demo-46335870403`](sentrynet-pr4-demo-46335870403/) | [46335870403](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403) | draft pull request [#4](https://github.com/Tejasvaidya10/SentryNet/pull/4) (demo, never merged) | `8f409ae` | sentrynet-fraud 1.1.0, tier 1 | DENY: performance (AUC 0.788 < 0.85), fairness (parity 0.794 < 0.80) |
+| [`sentrynet-pr5-demo-46335872792`](sentrynet-pr5-demo-46335872792/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792) | draft pull request [#5](https://github.com/Tejasvaidya10/SentryNet/pull/5) (demo, never merged) | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
+
+## Provenance
+
+### sentrynet-main-46287268115
+
+- Artifact `modelguard-decision` (id 15320958658), zip digest
+  `sha256:b492cf6280dce80a282617d094d5515dd95f8695897a931af1ac4944db742a51`, expires
+  2026-12-29.
+- `decision.json` sha256 `d74157b4c6617343f1e8d99f0d909d8942a4e3f545a20be7987f120f021df89c`
+- `report.json` sha256 `fe50c4d0ff4ea8a74cc0e60778b09b7d141d72e1e5ffdc9cc06f546a8a3e388d`
+- Attempt 1 failed before any step ran (the runner timed out downloading the `setup-uv`
+  action); the gate never ran. Attempt 2 re-ran the same commit.
+- `modelguard_commit` reads `b2c4aaa`, which is the `v0.2` tag object, not a commit. It
+  resolves to ModelGuard commit `5472fd5` (the checkout log shows
+  `HEAD is now at 5472fd5`). ModelGuard 0.2.1 records the resolved commit instead.
+- The run log shows `Successfully registered model 'sentrynet-fraud'`, version 1. The
+  `registered <name> v<N>, alias production` line arrived in ModelGuard 0.2.1, after this run.
+- SentryNet's training was not yet reproducible at this commit (community ids depended on
+  Python's string hashing), so re-running it gives slightly different numbers.
+
+### sentrynet-pr2-46331228098
+
+- Artifact `modelguard-decision` (id 15339000230), zip digest
+  `sha256:164e8fa176898b746976a46ee7dbd0be7980497fe692d442da69b29c279665f6`, expires
+  2026-12-30.
+- `decision.json` sha256 `cc289162efef9674674ecb506c811e39bf31e4336b93f2a28b0374b2ad16c24b`
+- `report.json` sha256 `a8a3747708e0665395209055614a4b0dbe9e1f7e3d1d55db79f4aca964ad6b52`
+- The first run after training was made reproducible. Every other rule passed (AUC 0.882,
+  recall 0.743 at threshold 0.27, parity 0.848). Score PSI had been 0.004 to 0.027 while the
+  Louvain community ids varied from run to run. The ids are arbitrary labels, so SentryNet
+  [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3) stops using them as features.
+- This run started before `v0.2` moved to 0.2.1, so `modelguard_commit` again reads the
+  `v0.2` tag object `b2c4aaa` (ModelGuard commit `5472fd5`).
+
+### sentrynet-pr3-46334538791
+
+- Artifact `modelguard-decision` (id 15339428822), zip digest
+  `sha256:56adf38655b74105e5fca4145bee58e98b2070003e852a51deb54cc9d3fb7050`, expires
+  2026-12-30.
+- `decision.json` sha256 `8817c382695f041b651b8cc85f1d4a279f2953090d34dd4567c4e0e5ea9864d7`
+- `report.json` sha256 `7c7bc68b4106da9d041b22a78e7783147dbccf7918a35bb67ee22f8265dde457`
+- Reproducible training without the community-id features. AUC 0.885, recall 0.739 at
+  threshold 0.38, flag rate 0.143, parity 0.855, score PSI 0.005. `modelguard_commit` is
+  `b494bca` (ModelGuard 0.2.1), the commit that ran.
+
+### sentrynet-main-46335817709
+
+- Artifact `modelguard-decision` (id 15340575713), zip digest
+  `sha256:00edd6783b072bd377766a6366ff388c28ed50654fc0f1d8d17444fd4de96b54`, expires
+  2026-12-30.
+- `decision.json` sha256 `8817c382695f041b651b8cc85f1d4a279f2953090d34dd4567c4e0e5ea9864d7`
+  (byte-identical to the PR #3 run's)
+- `report.json` sha256 `d945ad40d021a7ea9c52ef13633b3beb7fb66eb8ece83ac068255f01e3f76dd9`
+- The run log prints `registered sentrynet-fraud v1, alias production` and
+  `ModelGuard commit b494bca`.
+- Reproducibility: of the 27 report fields, only `latency_ms_p95` differs from the PR #3 run
+  (AUC 0.8848724704870518 and threshold 0.38 in both).
+
+### sentrynet-pr4-demo-46335870403
+
+- Artifact `modelguard-decision` (id 15340266519), zip digest
+  `sha256:67ecf866c9786d025ddfcae1ec321308ea39eec449d337061846fdf854a89c33`, expires
+  2026-12-30.
+- `decision.json` sha256 `625f1eff4754cd788cac00bad2dfa569c3c77ed9882fbe96dd17198cc820f32a`
+- `report.json` sha256 `ad11dfb02c706fea73f2763b1a68df8af6b9b74a9e1cb1f930a2218355baa30c`
+- Intentional failure: the model trains without the raw `V*`, `C*`, `D*`, `card1-5` and
+  `addr1-2` columns. `card6` stays in the data, so the fairness failure is the weaker model's,
+  not a missing column. Recall (0.637) and score PSI (0.021) pass.
+
+### sentrynet-pr5-demo-46335872792
+
+- Artifact `modelguard-decision` (id 15340915406), zip digest
+  `sha256:7e9132e2499fe34f68bbd8f081b4e0f43943cfe87f7a3bb9012e4a227bd4ebd0`, expires
+  2026-12-30.
+- `decision.json` sha256 `4c196cb22250b3055b0f19b5f929d52a1194f579380e0cb5fcd3bb183db4a9d2`
+- `report.json` sha256 `9c3384db444b08b5285c5935a8c8f07c0a1e3f60d1b5e05fdc1453ed84c9d354`
+- Intentional failure: `validator` set to the owner. The model is the one on `main`, and its
+  metrics match the `main` run's exactly; every other rule passes.

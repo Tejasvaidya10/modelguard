@@ -1,0 +1,43 @@
+{
+  "allow": true,
+  "model": {
+    "name": "sentrynet-fraud",
+    "version": "1.0.0",
+    "risk_tier": 1
+  },
+  "violations": [],
+  "rules_evaluated": [
+    "tier_config",
+    "tier_floor",
+    "performance",
+    "drift",
+    "separation_of_duties",
+    "documentation",
+    "data_integrity",
+    "fairness",
+    "evaluation"
+  ],
+  "rules_skipped": [],
+  "checks_skipped": [],
+  "evaluation_context": {
+    "decision_threshold": 0.34,
+    "label_column": "isFraud",
+    "segment_column": "card6",
+    "threshold_selection": {
+      "cost_fn": 100.0,
+      "cost_fp": 5.0,
+      "method": "min_expected_cost",
+      "selected_on": "last 20% of the training data by TransactionDT"
+    }
+  },
+  "effective_thresholds": {
+    "max_flag_rate": 0.3,
+    "max_latency_ms_p95": 150.0,
+    "max_psi": 0.1,
+    "min_auc": 0.85,
+    "min_recall": 0.6
+  },
+  "policy_digest": "sha256:7e9078645b111ff06f558118c35348955b74335afefa6050f89ffcc4b6f49d29",
+  "opa_version": "1.23.0",
+  "modelguard_commit": "b2c4aaa8943c8fbfeaa4e845058f1ace2c0ab472"
+}

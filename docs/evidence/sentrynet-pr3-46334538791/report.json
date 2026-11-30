@@ -1,0 +1,97 @@
+{
+  "model": {
+    "name": "sentrynet-fraud",
+    "version": "1.1.0"
+  },
+  "data": {
+    "dataset_hash": "sha256:25dde66cbdc57ed080f32e16bfac73200d6edeb92e0b92bc002defb03dd85ce5"
+  },
+  "metrics": {
+    "auc": 0.8848724704870518,
+    "pr_auc": 0.5060812923317276,
+    "latency_ms_p95": 32.23274525005308,
+    "flag_rate": 0.14308373127420101,
+    "recall_at_threshold": 0.7387755102040816,
+    "precision_at_threshold": 0.17850802793009587
+  },
+  "drift": {
+    "psi": 0.004913933156929311,
+    "feature_psi_top": [
+      {
+        "feature": "TransactionID",
+        "psi": 12.433844363513042
+      },
+      {
+        "feature": "id_13",
+        "psi": 2.9073537045236026
+      },
+      {
+        "feature": "card_entity_id_community_id",
+        "psi": 1.6800065705343084
+      },
+      {
+        "feature": "V152",
+        "psi": 1.3757852761974014
+      },
+      {
+        "feature": "V151",
+        "psi": 1.2464646003143638
+      },
+      {
+        "feature": "device_fingerprint_community_id",
+        "psi": 1.2464421719681993
+      },
+      {
+        "feature": "V160",
+        "psi": 1.2456620596162957
+      },
+      {
+        "feature": "V145",
+        "psi": 1.2417654395067335
+      },
+      {
+        "feature": "V150",
+        "psi": 1.162598411877293
+      },
+      {
+        "feature": "V159",
+        "psi": 1.1618170851373406
+      }
+    ]
+  },
+  "evaluation": {
+    "holdout_rows": 177162,
+    "holdout_positives": 6125,
+    "train_rows": 413378,
+    "label_column": "isFraud",
+    "segment_column": "card6",
+    "decision_threshold": 0.38,
+    "threshold_selection": {
+      "cost_fn": 100.0,
+      "cost_fp": 5.0,
+      "method": "min_expected_cost",
+      "selected_on": "last 20% of the training data by TransactionDT"
+    },
+    "min_segment_size": 1000,
+    "excluded_segment_share": 0.004210835280703537,
+    "segments": [
+      {
+        "value": "debit",
+        "rows": 136791,
+        "approval_rate": 0.886242515954997
+      },
+      {
+        "value": "credit",
+        "rows": 39625,
+        "approval_rate": 0.7575520504731861
+      }
+    ],
+    "excluded_segments": {
+      "count": 2,
+      "rows": 746
+    }
+  },
+  "fairness": {
+    "approval_rate_parity": 0.8547909142644362
+  }
+}
