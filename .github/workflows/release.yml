@@ -130,4 +130,4 @@ jobs:
             ${{ runner.temp }}/modelguard/report.json
             ${{ runner.temp }}/modelguard/decision.json
           if-no-files-found: ignore
-          retention-days: 30
+          retention-days: 90 # the release evidence; GitHub caps it at the caller repo's limit
