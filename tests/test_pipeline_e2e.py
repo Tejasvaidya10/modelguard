@@ -76,6 +76,7 @@ def test_toy_allows_and_registers(allowed_run):
     assert version.tags["modelguard.commit"] == "abc123"
     assert version.tags["modelguard.allow"] == "true"
     assert json.loads(r.decision_path.read_text())["modelguard_commit"] == "abc123"
+    assert r.registered_version == str(version.version) == "1"
 
 
 def test_report_hash_is_modelguards(allowed_run):
@@ -131,8 +132,8 @@ def test_zip_next_to_csv_keeps_hash(toy, tmp_path, monkeypatch):
 # --- exit 2 ---------------------------------------------------------------------
 
 
-def _cli(manifest: Path, workdir: Path) -> int:
-    return main(["run", "--manifest", str(manifest), "--workdir", str(workdir)])
+def _cli(manifest: Path, workdir: Path, *extra: str) -> int:
+    return main(["run", "--manifest", str(manifest), "--workdir", str(workdir), *extra])
 
 
 @pytest.mark.parametrize(
@@ -190,6 +191,29 @@ def test_cli_run_writes_step_summary(toy, tmp_path, monkeypatch, capsys):
     assert "## ModelGuard: ALLOW toy-model 0.1.0 (tier 3)" in text
     assert "| ROC-AUC |" in text
     assert "ModelGuard `deadbeef`" in text
+    assert "registered" not in text
+    assert "registered" not in capsys.readouterr().err
+
+
+def test_cli_run_register_prints_and_summarises_registration(toy, tmp_path, monkeypatch, capsys):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    assert _cli(toy, tmp_path / "work", "--register") == 0
+    line = "registered toy-model v1, alias production"
+    out = capsys.readouterr()
+    assert line in out.err.splitlines()
+    assert line not in out.out  # stdout stays the decision (valid JSON with --format json)
+    assert f"\n{line}\n" in summary.read_text()
+
+
+def test_cli_run_deny_with_register_prints_no_registration(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mlflow.db")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    manifest = _copy_toy(tmp_path / "toy", **{"model.validator": "toy-owner"})
+    assert _cli(manifest, tmp_path / "work", "--register") == 1
+    assert "registered" not in capsys.readouterr().err
+    assert "registered" not in summary.read_text()
 
 
 def test_cli_run_error_writes_step_summary(tmp_path, monkeypatch):

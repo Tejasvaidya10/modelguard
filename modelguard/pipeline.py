@@ -42,6 +42,7 @@ class RunResult:
     report: RunReport
     report_path: Path
     decision_path: Path
+    registered_version: str | None = None  # set only when the model was registered
 
 
 @dataclass(frozen=True)
@@ -167,9 +168,10 @@ def run_pipeline(
         "modelguard.commit": commit,
     }
     record_decision(model.run_id, report_path=report_path, decision_path=decision_path, tags=tags)
+    registered_version = None
     if register and decision.allow:
-        register_production(uri, name=manifest.model.name, tags=tags)
-    return RunResult(decision, manifest, report, report_path, decision_path)
+        registered_version = register_production(uri, name=manifest.model.name, tags=tags)
+    return RunResult(decision, manifest, report, report_path, decision_path, registered_version)
 
 
 def _prepare_workdir(workdir: Path) -> _Layout:

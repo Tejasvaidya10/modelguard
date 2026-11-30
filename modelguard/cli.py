@@ -71,13 +71,19 @@ def _run(args: argparse.Namespace) -> int:
     try:
         # Imported here so `modelguard check` never loads the pipeline dependencies.
         from modelguard.pipeline import run_pipeline
+        from modelguard.registry import registration_line
 
         result = run_pipeline(
             args.manifest, args.workdir, policies_dir=args.policies, register=args.register, commit=commit
         )
+        registered = (
+            registration_line(result.manifest.model.name, result.registered_version)
+            if result.registered_version is not None
+            else None
+        )
         render = render_json if args.format == "json" else render_text
         output = render(result.decision, result.manifest)
-        summary = render_markdown(result.decision, result.manifest, result.report, commit)
+        summary = render_markdown(result.decision, result.manifest, result.report, commit, registration=registered)
     except ModelGuardError as e:
         print(f"error: {e}", file=sys.stderr)
         _append_summary(f"## ModelGuard: ERROR\n\n```\n{e}\n```\n")
@@ -87,6 +93,9 @@ def _run(args: argparse.Namespace) -> int:
         _append_summary(f"## ModelGuard: ERROR\n\n```\nunexpected {type(e).__name__}: {e}\n```\n")
         return EXIT_ERROR
     print(output)
+    if registered:
+        # stderr, with the progress lines: stdout stays the decision alone.
+        print(registered, file=sys.stderr)
     _append_summary(summary)
     return EXIT_ALLOW if result.decision.allow else EXIT_DENY
 

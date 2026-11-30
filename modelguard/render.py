@@ -127,6 +127,7 @@ def render_markdown(
     manifest: Manifest,
     report: RunReport | None = None,
     commit: str | None = None,
+    registration: str | None = None,
 ) -> str:
     m = manifest.model
     verdict = "ALLOW" if decision.allow else "DENY"
@@ -159,6 +160,10 @@ def render_markdown(
         f"**Threshold:** {_md(describe_threshold(ctx))}",
         f"**Columns:** {_md(describe_columns(ctx))}",
         "",
+    ]
+    if registration:
+        lines += [_md(registration), ""]
+    lines += [
         f"Policy digest `{_md(decision.policy_digest)}` · OPA {_md(decision.opa_version)}"
         f" · ModelGuard `{_md(commit or 'unknown')}`",
         "",

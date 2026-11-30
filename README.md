@@ -39,7 +39,8 @@ jobs:
 
 On a pull request the workflow fetches, trains, evaluates, and gates; a deny fails the check.
 On a push to `main` it does the same and, if the gate allows, registers the model in MLflow
-with the alias `production`. Each run writes the decision to the job summary and uploads
+with the alias `production` and prints `registered <name> v<N>, alias production` to the log
+and the job summary. Each run writes the decision to the job summary and uploads
 `report.json` and `decision.json` (nothing else) as artifacts.
 [SentryNet](https://github.com/Tejasvaidya10/SentryNet) is the reference model repo.
 
@@ -167,7 +168,7 @@ evaluation:
    threshold, approval-rate parity across segments, score PSI between train and holdout, and
    single-row p95 latency.
 5. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
-   with an allow, registers the model.
+   with an allow, registers the model and prints the `registered ...` line.
 
 ModelGuard keeps the output of the owner's commands in log files in the workdir instead of
 printing it. When a command fails, only the last 20 lines of its stderr are shown, in the log
