@@ -11,3 +11,6 @@ build/
 
 # Superpowers process docs (specs, plans) stay local
 docs/superpowers/
+
+# Local working notes, never committed
+Claude outputs/

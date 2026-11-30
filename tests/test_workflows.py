@@ -22,3 +22,10 @@ def test_recorded_commit_is_the_checked_out_commit():
     assert "MODELGUARD_COMMIT" not in step["env"]
     assert 'MODELGUARD_COMMIT="$(git -C "$MODELGUARD_SRC" rev-parse HEAD)"' in step["run"]
     assert "export MODELGUARD_COMMIT" in step["run"]
+
+
+def test_decision_artifact_is_kept_90_days():
+    # The decision is the release evidence; keep it as long as GitHub allows
+    # (90 days, capped by the caller repository's own retention limit).
+    step = _step("Upload the decision (report.json and decision.json only)")
+    assert step["with"]["retention-days"] == 90

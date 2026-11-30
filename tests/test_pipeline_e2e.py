@@ -267,7 +267,7 @@ def test_sigterm_stops_owner_commands(tmp_path):
     assert process_gone(pid), "owner command survived SIGTERM"
 
 
-def test_report_names_only_qualified_segments(allowed_run):
+def test_report_lists_segments(allowed_run):
     evaluation = json.loads(allowed_run.report_path.read_text())["evaluation"]
     assert {s["value"] for s in evaluation["segments"]} == {"a", "b", "c"}
-    assert evaluation["excluded_segments"] == {"count": 0, "rows": 0}
+    assert evaluation["excluded_segments"] == {"count": 0, "rows": 0, "values": [], "unlisted": 0}
