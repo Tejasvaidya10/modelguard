@@ -7,12 +7,12 @@ counts, and the decision.
 
 | Folder | Run | Event | SentryNet commit | Model | Decision |
 |---|---|---|---|---|---|
-| [`sentrynet-main-46287268115`](sentrynet-main-46287268115/) | [46287268115](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46287268115) (attempt 2) | push to `main` (merge of [#1](https://github.com/Tejasvaidya10/SentryNet/pull/1)) | `ca1c730` | sentrynet-fraud 1.0.0, tier 1 | ALLOW; registered v1, alias `production` |
-| [`sentrynet-pr2-46331228098`](sentrynet-pr2-46331228098/) | [46331228098](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46331228098) | pull request [#2](https://github.com/Tejasvaidya10/SentryNet/pull/2) (closed, not merged) | `ce8ba25` | sentrynet-fraud 1.0.1, tier 1 | DENY: drift, score PSI 0.159 > 0.10 |
-| [`sentrynet-pr3-46334538791`](sentrynet-pr3-46334538791/) | [46334538791](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46334538791) | pull request [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3) | `7600233` | sentrynet-fraud 1.1.0, tier 1 | ALLOW |
-| [`sentrynet-main-46335817709`](sentrynet-main-46335817709/) | [46335817709](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335817709) | push to `main` (merge of [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3)) | `4aaba03` | sentrynet-fraud 1.1.0, tier 1 | ALLOW; registered v1, alias `production` |
-| [`sentrynet-pr4-demo-46335870403`](sentrynet-pr4-demo-46335870403/) | [46335870403](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403) | draft pull request [#4](https://github.com/Tejasvaidya10/SentryNet/pull/4) (demo, never merged) | `8f409ae` | sentrynet-fraud 1.1.0, tier 1 | DENY: performance (AUC 0.788 < 0.85), fairness (parity 0.794 < 0.80) |
-| [`sentrynet-pr5-demo-46335872792`](sentrynet-pr5-demo-46335872792/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792) | draft pull request [#5](https://github.com/Tejasvaidya10/SentryNet/pull/5) (demo, never merged) | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
+| [`sentrynet-main-46287268115`](sentrynet-main-46287268115/) | [46287268115](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46287268115) (attempt 2) | push to `main` (merge of [SentryNet PR #1](https://github.com/Tejasvaidya10/SentryNet/pull/1)) | `ca1c730` | sentrynet-fraud 1.0.0, tier 1 | ALLOW; registered v1, alias `production` |
+| [`sentrynet-pr2-46331228098`](sentrynet-pr2-46331228098/) | [46331228098](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46331228098) | [SentryNet PR #2](https://github.com/Tejasvaidya10/SentryNet/pull/2) (closed, not merged) | `ce8ba25` | sentrynet-fraud 1.0.1, tier 1 | DENY: drift, score PSI 0.159 > 0.10 |
+| [`sentrynet-pr3-46334538791`](sentrynet-pr3-46334538791/) | [46334538791](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46334538791) | [SentryNet PR #3](https://github.com/Tejasvaidya10/SentryNet/pull/3) | `7600233` | sentrynet-fraud 1.1.0, tier 1 | ALLOW |
+| [`sentrynet-main-46335817709`](sentrynet-main-46335817709/) | [46335817709](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335817709) | push to `main` (merge of [SentryNet PR #3](https://github.com/Tejasvaidya10/SentryNet/pull/3)) | `4aaba03` | sentrynet-fraud 1.1.0, tier 1 | ALLOW; registered v1, alias `production` |
+| [`sentrynet-pr4-demo-46335870403`](sentrynet-pr4-demo-46335870403/) | [46335870403](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403) | draft [SentryNet PR #4](https://github.com/Tejasvaidya10/SentryNet/pull/4) (demo, never merged) | `8f409ae` | sentrynet-fraud 1.1.0, tier 1 | DENY: performance (AUC 0.788 < 0.85), fairness (parity 0.794 < 0.80) |
+| [`sentrynet-pr5-demo-46335872792`](sentrynet-pr5-demo-46335872792/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792) | draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) (demo, never merged) | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
 
 ## Provenance
 
@@ -42,8 +42,8 @@ counts, and the decision.
 - `report.json` sha256 `a8a3747708e0665395209055614a4b0dbe9e1f7e3d1d55db79f4aca964ad6b52`
 - The first run after training was made reproducible. Every other rule passed (AUC 0.882,
   recall 0.743 at threshold 0.27, parity 0.848). Score PSI had been 0.004 to 0.027 while the
-  Louvain community ids varied from run to run. The ids are arbitrary labels, so SentryNet
-  [#3](https://github.com/Tejasvaidya10/SentryNet/pull/3) stops using them as features.
+  Louvain community ids varied from run to run. The ids are arbitrary labels, so
+  [SentryNet PR #3](https://github.com/Tejasvaidya10/SentryNet/pull/3) stops using them as features.
 - This run started before `v0.2` moved to 0.2.1, so `modelguard_commit` again reads the
   `v0.2` tag object `b2c4aaa` (ModelGuard commit `5472fd5`).
 
@@ -64,11 +64,11 @@ counts, and the decision.
   `sha256:00edd6783b072bd377766a6366ff388c28ed50654fc0f1d8d17444fd4de96b54`, expires
   2026-12-30.
 - `decision.json` sha256 `8817c382695f041b651b8cc85f1d4a279f2953090d34dd4567c4e0e5ea9864d7`
-  (byte-identical to the PR #3 run's)
+  (byte-identical to the SentryNet PR #3 run's)
 - `report.json` sha256 `d945ad40d021a7ea9c52ef13633b3beb7fb66eb8ece83ac068255f01e3f76dd9`
 - The run log prints `registered sentrynet-fraud v1, alias production` and
   `ModelGuard commit b494bca`.
-- Reproducibility: of the 27 report fields, only `latency_ms_p95` differs from the PR #3 run
+- Reproducibility: of the 27 report fields, only `latency_ms_p95` differs from the SentryNet PR #3 run
   (AUC 0.8848724704870518 and threshold 0.38 in both).
 
 ### sentrynet-pr4-demo-46335870403
