@@ -143,7 +143,7 @@ driving it.
 | `documentation` | A field the tier requires (`intended_use`, `out_of_scope`) is missing or blank |
 | `data_integrity` | The report's dataset hash or model name/version doesn't match the manifest |
 | `fairness` | A tier-required or owner-declared fairness check is missing or below its floor, or segments too small to count hold more than 5% of the holdout |
-| `evaluation` | The holdout is too small (share, rows, or positive cases), or the model carries no valid decision threshold or no record of how it was chosen |
+| `evaluation` | The holdout is too small (declared or realized share, rows, or positive cases), or the model carries no valid decision threshold or no record of how it was chosen |
 
 **Tier floors** live in [`policies/modelguard/config/data.json`](policies/modelguard/config/data.json)
 and only change through a reviewed policy change:
@@ -154,9 +154,10 @@ and only change through a reviewed policy change:
 | 2 | 0.80 | 0.20 | 0.50 | 0.40 | intended_use | required | none |
 | 3 (low impact) | 0.70 | 0.25 | 0.30 | 0.50 | intended_use | optional | none |
 
-Evaluation floors apply at every tier: a holdout of at least 20% of the data, 10,000 rows,
-and 1,000 positive cases; fairness segments of at least 1,000 holdout rows; and at most 5% of
-holdout rows in segments below that size.
+Evaluation floors apply at every tier: a holdout of at least 20% of the rows (both as declared
+in the manifest and as actually split, since rows tied at the cutoff go to training), 10,000
+rows, and 1,000 positive cases; fairness segments of at least 1,000 holdout rows; and at most
+5% of holdout rows in segments below that size.
 
 The effective threshold is always the stricter of the manifest's value and the tier floor.
 **Tightening a floor is meant to fail existing manifests**: owners must re-attest against
