@@ -76,6 +76,11 @@ def record_decision(run_id: str, *, report_path: Path, decision_path: Path, tags
         raise PipelineError(f"cannot record the decision on MLflow run {run_id} ({type(e).__name__}: {e})") from e
 
 
+def registration_line(name: str, version: str) -> str:
+    """The line `modelguard run` prints and adds to the job summary after registering."""
+    return f"registered {name} v{version}, alias {PRODUCTION_ALIAS}"
+
+
 def register_production(model_uri: str, *, name: str, tags: Mapping[str, str]) -> str:
     import mlflow
     from mlflow import MlflowClient

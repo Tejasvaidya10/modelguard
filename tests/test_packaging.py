@@ -62,8 +62,9 @@ def test_installed_wheel_checks_with_default_policies(tmp_path):
     assert shutil.which("opa")  # the installed CLI still shells out to the real binary
 
 
-def test_version_is_0_2_0():
-    # Phase 2 breaks Phase 1 manifests, so it ships as 0.2.0 (callers use @v0.2).
+def test_version_is_0_2_1():
+    # Phase 2 broke Phase 1 manifests, so it shipped as 0.2.0 (callers use @v0.2).
+    # 0.2.1 keeps manifests compatible and adds the registration line.
     from importlib.metadata import version
 
-    assert version("modelguard") == "0.2.0"
+    assert version("modelguard") == "0.2.1"

@@ -95,3 +95,11 @@ def test_markdown_footer_commit():
     assert "ModelGuard `abc123`" in render_markdown(_decision(), MANIFEST, commit="abc123")
     assert "ModelGuard `unknown`" in render_markdown(_decision(), MANIFEST)
     assert "Policy digest `sha256:abc` · OPA 1.23.0" in render_markdown(_decision(), MANIFEST)
+
+
+def test_markdown_registration_line():
+    line = "registered sentrynet-fraud v3, alias production"
+    md = render_markdown(_decision(), MANIFEST, registration=line)
+    assert f"\n{line}\n" in md
+    assert md.index(line) < md.index("Policy digest")
+    assert "registered" not in render_markdown(_decision(), MANIFEST)

@@ -14,6 +14,7 @@ from modelguard.registry import (
     prepare_experiment,
     record_decision,
     register_production,
+    registration_line,
     require_tracking_uri,
 )
 
@@ -95,3 +96,7 @@ def test_register_production_sets_alias_and_tags(tracking):
     version = MlflowClient().get_model_version_by_alias("toy", "production")
     assert str(version.version) == "1"  # MLflow 3.18 returns an int here
     assert version.tags["modelguard.policy_digest"] == "sha256:abc"
+
+
+def test_registration_line_text():
+    assert registration_line("sentrynet-fraud", "3") == "registered sentrynet-fraud v3, alias production"

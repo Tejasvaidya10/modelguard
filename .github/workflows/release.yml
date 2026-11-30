@@ -105,7 +105,6 @@ jobs:
         working-directory: ${{ inputs.working_directory }}
         env:
           MANIFEST: ${{ inputs.manifest }}
-          MODELGUARD_COMMIT: ${{ job.workflow_sha }}
           MODELGUARD_SRC: ${{ github.workspace }}/.modelguard-src
           WORKDIR: ${{ runner.temp }}/modelguard
           REGISTER: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -113,6 +112,11 @@ jobs:
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
           MLFLOW_DISABLE_AGENT_HINT: "1"
         run: |
+          # job.workflow_sha is a tag object's SHA when the caller pins an annotated
+          # tag (@v0.2); record the commit the checkout resolved it to.
+          MODELGUARD_COMMIT="$(git -C "$MODELGUARD_SRC" rev-parse HEAD)"
+          export MODELGUARD_COMMIT
+          echo "ModelGuard commit $MODELGUARD_COMMIT"
           args=(--manifest "$MANIFEST" --workdir "$WORKDIR")
           if [ "$REGISTER" = "true" ]; then args+=(--register); fi
           uv run --with "modelguard[pipeline] @ file://${MODELGUARD_SRC}" modelguard run "${args[@]}"
