@@ -145,6 +145,10 @@ def render_markdown(
         else:
             result = "pass"
         lines.append(f"| {_md(rule)} | {_md(result)} |")
+    # Never drop a violation: a rule the decision didn't list still gets a row.
+    for rule, msgs in messages.items():
+        if rule not in decision.rules_evaluated:
+            lines.append(f"| {_md(rule)} | {_md('fail: ' + '; '.join(msgs))} |")
     lines.append("")
 
     for reason, checks in _skipped_by_reason(decision.checks_skipped).items():

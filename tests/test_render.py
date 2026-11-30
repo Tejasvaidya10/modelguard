@@ -5,7 +5,7 @@ from __future__ import annotations
 from conftest import EXAMPLES
 from modelguard.gate import Decision, SkippedCheck, Violation
 from modelguard.manifest import load_manifest
-from modelguard.render import render_markdown
+from modelguard.render import render_markdown, render_text
 from modelguard.run_report import load_report
 
 MANIFEST = load_manifest(EXAMPLES / "model.yaml")
@@ -103,3 +103,22 @@ def test_markdown_registration_line():
     assert f"\n{line}\n" in md
     assert md.index(line) < md.index("Policy digest")
     assert "registered" not in render_markdown(_decision(), MANIFEST)
+
+
+def test_markdown_never_drops_a_violation():
+    # A violation whose rule isn't in rules_evaluated still gets a row.
+    d = _decision(violations=(
+        Violation("drift", "PSI 0.5 exceeds limit 0.1"),
+        Violation("new_rule", "first | problem"),
+        Violation("new_rule", "second"),
+    ))
+    md = render_markdown(d, MANIFEST)
+    assert "| drift | fail: PSI 0.5 exceeds limit 0.1 |" in md
+    assert "| new_rule | fail: first \\| problem; second |" in md
+
+
+def test_text_never_drops_a_violation():
+    d = _decision(violations=(Violation("new_rule", "something failed"), Violation("drift", "PSI high")))
+    lines = render_text(d, MANIFEST).splitlines()
+    assert any("✗ drift" in line and "PSI high" in line for line in lines)
+    assert any("✗ new_rule" in line and "something failed" in line for line in lines)
