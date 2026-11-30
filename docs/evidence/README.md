@@ -12,7 +12,8 @@ counts, and the decision.
 | [`sentrynet-pr3-46334538791`](sentrynet-pr3-46334538791/) | [46334538791](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46334538791) | [SentryNet PR #3](https://github.com/Tejasvaidya10/SentryNet/pull/3) | `7600233` | sentrynet-fraud 1.1.0, tier 1 | ALLOW |
 | [`sentrynet-main-46335817709`](sentrynet-main-46335817709/) | [46335817709](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335817709) | push to `main` (merge of [SentryNet PR #3](https://github.com/Tejasvaidya10/SentryNet/pull/3)) | `4aaba03` | sentrynet-fraud 1.1.0, tier 1 | ALLOW; registered v1, alias `production` |
 | [`sentrynet-pr4-demo-46335870403`](sentrynet-pr4-demo-46335870403/) | [46335870403](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403) | draft [SentryNet PR #4](https://github.com/Tejasvaidya10/SentryNet/pull/4) (demo, never merged) | `8f409ae` | sentrynet-fraud 1.1.0, tier 1 | DENY: performance (AUC 0.788 < 0.85), fairness (parity 0.794 < 0.80) |
-| [`sentrynet-pr5-demo-46335872792`](sentrynet-pr5-demo-46335872792/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792) | draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) (demo, never merged) | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
+| [`sentrynet-pr5-demo-46335872792`](sentrynet-pr5-demo-46335872792/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792/attempts/1) (attempt 1) | draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) (demo, never merged) | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
+| [`sentrynet-pr5-demo-46335872792-attempt2`](sentrynet-pr5-demo-46335872792-attempt2/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792/attempts/2) (attempt 2) | re-run of draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) on ModelGuard 0.2.2 | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
 
 ## Provenance
 
@@ -85,9 +86,23 @@ counts, and the decision.
 ### sentrynet-pr5-demo-46335872792
 
 - Artifact `modelguard-decision` (id 15340915406), zip digest
-  `sha256:7e9132e2499fe34f68bbd8f081b4e0f43943cfe87f7a3bb9012e4a227bd4ebd0`, expires
-  2026-12-30.
+  `sha256:7e9132e2499fe34f68bbd8f081b4e0f43943cfe87f7a3bb9012e4a227bd4ebd0`. It no longer
+  exists: re-running the run on 2026-11-30 (attempt 2, below) replaced it, so these copies are
+  the only record of attempt 1.
 - `decision.json` sha256 `4c196cb22250b3055b0f19b5f929d52a1194f579380e0cb5fcd3bb183db4a9d2`
 - `report.json` sha256 `9c3384db444b08b5285c5935a8c8f07c0a1e3f60d1b5e05fdc1453ed84c9d354`
 - Intentional failure: `validator` set to the owner. The model is the one on `main`, and its
   metrics match the `main` run's exactly; every other rule passes.
+
+### sentrynet-pr5-demo-46335872792-attempt2
+
+- A full re-run of the same run (same commit `03c6006`), made to check that `@v0.2` picked up
+  ModelGuard 0.2.2. The log shows `ModelGuard commit 9b8891e` (0.2.2).
+- Artifact `modelguard-decision` (id 15342624377), zip digest
+  `sha256:32648bf5e2bc3d8cef6273ddb678c1c6494fb343db9fb9d0617afbaa8c9e22ea`, expires
+  2027-02-28 (90 days, up from 30 in 0.2.1).
+- `decision.json` sha256 `42df22f7878100606f8f4115319af6ce8ec0efb22055f54239b85bcd87b18050`
+- `report.json` sha256 `9f48f54846440c1f9f8d4b904fdafbcfdb87096e7669ec209336a0593cf76f94`
+- Same decision as attempt 1 (DENY on `separation_of_duties` only), and the same AUC
+  (0.8848724704870518) and threshold (0.38). New in 0.2.2: `excluded_segments` lists the
+  small `card6` segments by name, `<missing>` (745 rows) and `debit or credit` (1 row).
