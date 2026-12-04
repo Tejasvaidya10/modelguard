@@ -3,10 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from conftest import EXAMPLES, write_yaml
 from modelguard.errors import InputError
-from modelguard.manifest import FairnessCheck, load_manifest
+from modelguard.manifest import FairnessCheck, TableRef, load_manifest
 
 GOLDEN_TEXT = (EXAMPLES / "model.yaml").read_text()
 
@@ -185,10 +186,76 @@ def test_split_method_must_be_temporal(golden_manifest_dict, tmp_path):
         _load(tmp_path, golden_manifest_dict)
 
 
-@pytest.mark.parametrize("step", ["fetch", "features", "train"])
+@pytest.mark.parametrize("step", ["fetch", "train"])
 def test_blank_training_command_rejected(golden_manifest_dict, tmp_path, step):
     golden_manifest_dict["training"][step] = "  "
     with pytest.raises(InputError, match=f"training.{step}"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+@pytest.mark.parametrize("command", ["fit", "transform"])
+def test_blank_feature_command_rejected(golden_manifest_dict, tmp_path, command):
+    golden_manifest_dict["training"]["features"][command] = "  "
+    with pytest.raises(InputError, match=f"training.features.{command}"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+@pytest.mark.parametrize("command", ["fit", "transform"])
+def test_missing_feature_command_rejected(golden_manifest_dict, tmp_path, command):
+    del golden_manifest_dict["training"]["features"][command]
+    with pytest.raises(InputError, match=f"training.features.{command}"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_flat_features_command_rejected_with_the_new_shape(golden_manifest_dict, tmp_path):
+    golden_manifest_dict["training"]["features"] = "uv run sentrynet-features"
+    with pytest.raises(InputError, match="training.features") as err:
+        _load(tmp_path, golden_manifest_dict)
+    assert all(word in str(err.value) for word in ("fit", "transform", "0.3"))
+
+
+def test_feature_commands_loaded(golden_manifest_dict, tmp_path):
+    m = _load(tmp_path, golden_manifest_dict)
+    assert (m.training.features.fit, m.training.features.transform) == (
+        "uv run sentrynet-features fit", "uv run sentrynet-features transform")
+
+
+def test_event_table_required(golden_manifest_dict, tmp_path):
+    del golden_manifest_dict["data"]["event_table"]
+    with pytest.raises(InputError, match="data.event_table"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_joined_tables_default_to_empty(golden_manifest_dict, tmp_path):
+    del golden_manifest_dict["data"]["joined_tables"]
+    m = _load(tmp_path, golden_manifest_dict)
+    assert m.data.joined_tables == []
+    assert m.to_opa_input()["data"]["joined_tables"] == []
+
+
+def test_example_tables():
+    data = load_manifest(EXAMPLES / "model.yaml").data
+    assert (data.event_table.file, data.event_table.key) == ("train_transaction.csv", "TransactionID")
+    assert [(t.file, t.key) for t in data.joined_tables] == [("train_identity.csv", "TransactionID")]
+
+
+@pytest.mark.parametrize(
+    "joined",
+    [
+        [{"file": "train_transaction.csv", "key": "TransactionID"}],
+        [{"file": "a.csv", "key": "k"}, {"file": "a.csv", "key": "j"}],
+    ],
+    ids=["event-table-also-joined", "joined-twice"],
+)
+def test_table_listed_twice_rejected(golden_manifest_dict, tmp_path, joined):
+    golden_manifest_dict["data"]["joined_tables"] = joined
+    with pytest.raises(InputError, match="listed more than once"):
+        _load(tmp_path, golden_manifest_dict)
+
+
+def test_bad_table_path_rejected_in_manifest(golden_manifest_dict, tmp_path):
+    golden_manifest_dict["data"]["joined_tables"] = [{"file": "../x.csv", "key": "k"}]
+    with pytest.raises(InputError, match=r"data\.joined_tables\.0\.file"):
         _load(tmp_path, golden_manifest_dict)
 
 
@@ -202,3 +269,33 @@ def test_opa_input_includes_evaluation():
     opa = load_manifest(EXAMPLES / "model.yaml").to_opa_input()
     assert opa["evaluation"]["split"] == {"method": "temporal", "time_column": "TransactionDT", "train_fraction": 0.7}
     assert opa["requirements"]["min_recall"] == 0.60
+
+
+# --- 0.3: raw tables -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"file": "../x.csv", "key": "k"},
+        {"file": "sub/../x.csv", "key": "k"},
+        {"file": "/abs.csv", "key": "k"},
+        {"file": "x.txt", "key": "k"},
+        {"file": "a\\b.csv", "key": "k"},
+        {"file": "./x.csv", "key": "k"},
+        {"file": "a//b.csv", "key": "k"},
+        {"file": "  ", "key": "k"},
+        {"file": "x.csv", "key": "  "},
+        {"file": "x.csv", "key": "k", "extra": 1},
+        {"file": 3, "key": "k"},
+    ],
+    ids=["dotdot", "inner-dotdot", "absolute", "not-csv", "backslash", "dot-part", "empty-part", "blank-file",
+         "blank-key", "extra-field", "not-a-string"],
+)
+def test_table_ref_rejects_bad_paths(fields):
+    with pytest.raises(ValidationError):
+        TableRef(**fields)
+
+
+def test_table_ref_accepts_a_subdirectory():
+    assert TableRef(file="sub/x.csv", key="TransactionID").file == "sub/x.csv"

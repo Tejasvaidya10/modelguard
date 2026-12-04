@@ -22,6 +22,8 @@ golden := {
 			"training_dataset": "kaggle://competitions/ieee-fraud-detection",
 			"dataset_hash": golden_hash,
 			"contains_pii": false,
+			"event_table": {"file": "train_transaction.csv", "key": "TransactionID"},
+			"joined_tables": [{"file": "train_identity.csv", "key": "TransactionID"}],
 		},
 		"requirements": {
 			"min_auc": 0.85,
@@ -37,7 +39,10 @@ golden := {
 		},
 		"training": {
 			"fetch": "uv run sentrynet-fetch",
-			"features": "uv run sentrynet-features",
+			"features": {
+				"fit": "uv run sentrynet-features fit",
+				"transform": "uv run sentrynet-features transform",
+			},
 			"train": "uv run sentrynet-train",
 		},
 		"evaluation": {
@@ -67,6 +72,22 @@ golden := {
 			"segment_column": "card6",
 			"min_segment_size": 1000,
 			"excluded_segment_share": 0.0042,
+			"raw_split": {
+				"event_table": "train_transaction.csv",
+				"cutoff": 10437998.1,
+				"train_events": 413378,
+				"holdout_events": 177162,
+				"joined_tables": [{"file": "train_identity.csv", "train_rows": 109911, "holdout_rows": 34322, "dropped_rows": 0}],
+			},
+			"past_only_check": {
+				"cut_fraction": 0.5,
+				"cut_time": 13151860.0,
+				"rows_before_cut": 88581,
+				"rows_after_cut": 88581,
+				"passed": true,
+				"changed_rows": 0,
+				"changed_columns": [],
+			},
 		},
 	},
 }

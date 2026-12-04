@@ -30,6 +30,30 @@
     "label_column": "isFraud",
     "segment_column": "card6",
     "min_segment_size": 1000,
-    "excluded_segment_share": 0.0042
+    "excluded_segment_share": 0.0042,
+    "raw_split": {
+      "event_table": "train_transaction.csv",
+      "cutoff": 10437998.1,
+      "train_events": 413378,
+      "holdout_events": 177162,
+      "joined_tables": [
+        {
+          "file": "train_identity.csv",
+          "train_rows": 109911,
+          "holdout_rows": 34322,
+          "dropped_rows": 0
+        }
+      ]
+    },
+    "past_only_check": {
+      "cut_fraction": 0.5,
+      "cut_time": 13151860.0,
+      "rows_before_cut": 88581,
+      "rows_after_cut": 88581,
+      "passed": true,
+      "changed_rows": 0,
+      "changed_columns": [],
+      "first_change": null
+    }
   }
 }

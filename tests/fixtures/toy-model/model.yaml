@@ -9,8 +9,11 @@ model:
 
 data:
   training_dataset: synthetic://toy
-  dataset_hash: "sha256:1ac65639923b22a758a26c064f7b449f101ea6f282a62ff338f94a86b4bea43d"
+  dataset_hash: "sha256:7abbe2335ffc2da6e9e23f28b5765f70c5e98b9be6abc52b7206afd1cbcbf5ad"
   contains_pii: false
+  event_table: {file: toy.csv, key: t}
+  joined_tables:
+    - {file: toy_extra.csv, key: t}
 
 requirements:
   min_auc: 0.70
@@ -26,7 +29,9 @@ monitoring:
 
 training:
   fetch: uv run python toy.py fetch
-  features: uv run python toy.py features
+  features:
+    fit: uv run python toy.py features fit
+    transform: uv run python toy.py features transform
   train: uv run python toy.py train
 
 evaluation:

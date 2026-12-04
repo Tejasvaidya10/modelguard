@@ -1,0 +1,66 @@
+{
+  "model": {
+    "name": "sentrynet-fraud",
+    "version": "1.4.0"
+  },
+  "metrics": {
+    "auc": 0.91,
+    "latency_ms_p95": 120,
+    "recall_at_threshold": 0.76,
+    "flag_rate": 0.17
+  },
+  "drift": {
+    "psi": 0.07
+  },
+  "data": {
+    "dataset_hash": "sha256:4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d"
+  },
+  "fairness": {
+    "approval_rate_parity": 0.93
+  },
+  "evaluation": {
+    "decision_threshold": 0.34,
+    "threshold_selection": {
+      "method": "min_expected_cost",
+      "cost_fp": 5.0,
+      "cost_fn": 100.0,
+      "selected_on": "last 20% of the training data by TransactionDT"
+    },
+    "holdout_rows": 177162,
+    "holdout_positives": 6125,
+    "train_rows": 413378,
+    "label_column": "isFraud",
+    "segment_column": "card6",
+    "min_segment_size": 1000,
+    "excluded_segment_share": 0.0042,
+    "raw_split": {
+      "event_table": "train_transaction.csv",
+      "cutoff": 10437998.1,
+      "train_events": 413378,
+      "holdout_events": 177162,
+      "joined_tables": [
+        {
+          "file": "train_identity.csv",
+          "train_rows": 109911,
+          "holdout_rows": 34322,
+          "dropped_rows": 0
+        }
+      ]
+    },
+    "past_only_check": {
+      "cut_fraction": 0.5,
+      "cut_time": 13151860.0,
+      "rows_before_cut": 88581,
+      "rows_after_cut": 88581,
+      "passed": false,
+      "changed_rows": 9000,
+      "changed_columns": [
+        "leak"
+      ],
+      "first_change": {
+        "key": "42000",
+        "column": "leak"
+      }
+    }
+  }
+}

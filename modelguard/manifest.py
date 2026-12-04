@@ -7,11 +7,11 @@ the model may ship is decided by the Rego policies, never here.
 from __future__ import annotations
 
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, Strict, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, Strict, ValidationError, field_validator, model_validator
 
 from modelguard.errors import InputError, describe_validation_error
 
@@ -54,12 +54,54 @@ class ModelInfo(BaseModel):
         return v
 
 
+class TableRef(BaseModel):
+    """One raw CSV the fetch command writes, and the column that keys its rows."""
+
+    model_config = _STRICT
+
+    file: str
+    key: str
+
+    @field_validator("file")
+    @classmethod
+    def _file_is_a_plain_relative_csv_path(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        if "\\" in v:
+            raise ValueError("must use forward slashes")
+        path = PurePosixPath(v)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("must be a path inside the raw directory (relative, no '..')")
+        # The unlisted-file check compares exact paths, so only the canonical spelling is accepted.
+        if path.as_posix() != v:
+            raise ValueError("must be a plain path (no '.' parts, empty parts or trailing slash)")
+        if not v.endswith(".csv"):
+            raise ValueError("must name a .csv file")
+        return v
+
+    @field_validator("key")
+    @classmethod
+    def _key_not_blank(cls, v: str) -> str:
+        return _not_blank(v)
+
+
 class DataInfo(BaseModel):
     model_config = _STRICT
 
     training_dataset: str
     dataset_hash: str = Field(pattern=SHA256)
     contains_pii: bool
+    # The one time-stamped table: ModelGuard splits it by time, and joined tables follow by key.
+    event_table: TableRef
+    joined_tables: list[TableRef] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _each_file_listed_once(self) -> DataInfo:
+        files = [self.event_table.file, *(t.file for t in self.joined_tables)]
+        repeated = sorted({f for f in files if files.count(f) > 1})
+        if repeated:
+            raise ValueError(f"raw file listed more than once (event_table, joined_tables): {', '.join(repeated)}")
+        return self
 
 
 class Requirements(BaseModel):
@@ -80,16 +122,38 @@ def _not_blank(v: str) -> str:
     return v
 
 
+class FeatureCommands(BaseModel):
+    """Fit sees the training period and writes fitted state; transform builds holdout features from it."""
+
+    model_config = _STRICT
+
+    fit: str
+    transform: str
+
+    _commands_not_blank = field_validator("fit", "transform")(_not_blank)
+
+
 class Training(BaseModel):
     """Owner commands, run with `sh -c` from the manifest's directory, in order."""
 
     model_config = _STRICT
 
     fetch: str
-    features: str
+    features: FeatureCommands
     train: str
 
-    _commands_not_blank = field_validator("fetch", "features", "train")(_not_blank)
+    _commands_not_blank = field_validator("fetch", "train")(_not_blank)
+
+    @field_validator("features", mode="before")
+    @classmethod
+    def _features_is_fit_and_transform(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            raise ValueError(
+                "since ModelGuard 0.3 this takes two commands, {fit: ..., transform: ...}: "
+                "fit builds features and fitted state from the training rows, transform builds "
+                "holdout features from that state (see the README)"
+            )
+        return v
 
 
 class Split(BaseModel):

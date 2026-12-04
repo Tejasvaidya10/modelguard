@@ -11,6 +11,9 @@ data:
   training_dataset: kaggle://competitions/ieee-fraud-detection
   dataset_hash: "sha256:4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d4e7d"
   contains_pii: false
+  event_table: {file: train_transaction.csv, key: TransactionID}  # the one time-stamped table
+  joined_tables:                     # joined to their event by key; ModelGuard splits them with it
+    - {file: train_identity.csv, key: TransactionID}
 
 requirements:
   min_auc: 0.80                      # looser than the tier 1 floor (0.85)
@@ -26,7 +29,9 @@ monitoring:
 
 training:                            # owner commands, run with `sh -c` from this directory
   fetch: uv run sentrynet-fetch      # writes the raw CSVs into $MODELGUARD_RAW_DIR
-  features: uv run sentrynet-features  # $MODELGUARD_RAW_DIR -> $MODELGUARD_FEATURES_PATH (parquet)
+  features:
+    fit: uv run sentrynet-features fit              # training rows -> features + fitted state
+    transform: uv run sentrynet-features transform  # holdout rows, no labels, frozen state -> features
   train: uv run sentrynet-train      # $MODELGUARD_TRAIN_PATH -> pyfunc model; URI to $MODELGUARD_MODEL_URI_FILE
 
 evaluation:                          # ModelGuard splits, holds out, and computes every metric itself

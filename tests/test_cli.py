@@ -24,6 +24,7 @@ VARIANTS = [
     (M, str(VAR / "missing-fairness.report.json"), "fairness"),
     (M, str(VAR / "missing-threshold.report.json"), "evaluation"),
     (M, str(VAR / "flag-rate-too-high.report.json"), "performance"),
+    (M, str(VAR / "past-only-failed.report.json"), "evaluation"),
 ]
 
 
