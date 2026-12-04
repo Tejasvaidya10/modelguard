@@ -521,6 +521,34 @@ violations contains {"rule": "evaluation", "msg": "Threshold selection criterion
 	not threshold_selection_ok
 }
 
+# Past-only check: ModelGuard ran the owner's transform on the holdout rows
+# before a cut, then on all of them; an early row whose features changed used
+# later rows. Python only records the result; the decision is made here.
+violations contains {"rule": "evaluation", "msg": "Past-only check result missing or malformed (evaluation.past_only_check)"} if {
+	not past_only_well_formed
+}
+
+# A check with nothing on one side of the cut compared nothing, so it can't pass.
+violations contains {"rule": "evaluation", "msg": "Past-only check compared no rows on one side of the cut"} if {
+	past_only_well_formed
+	not past_only_both_sides
+}
+
+# Only when both sides had rows, so an empty side is one clear violation, not two.
+violations contains {"rule": "evaluation", "msg": msg} if {
+	past_only_well_formed
+	past_only_both_sides
+	check := report.evaluation.past_only_check
+	check.passed == false
+	msg := sprintf(
+		"Holdout features changed when later rows were added: column %v first changed at row %v (%v rows, %v columns)",
+		[
+			first_change_field(check, "column"), first_change_field(check, "key"),
+			number_or_unknown(object.get(check, "changed_rows", null)), changed_column_count(check),
+		],
+	)
+}
+
 # --- threshold helpers, skipped checks, evaluation context ------------------
 
 floor_value(key) := config_value(["evaluation_floors", key])
@@ -542,6 +570,42 @@ threshold_selection_ok if {
 	is_object(selection)
 	non_blank(object.get(selection, "method", null))
 }
+
+past_only_well_formed if {
+	check := value_at(["report", "evaluation", "past_only_check"])
+	is_object(check)
+	is_boolean(object.get(check, "passed", null))
+	cut := object.get(check, "cut_fraction", null)
+	is_number(cut)
+	cut > 0
+	cut < 1
+}
+
+past_only_both_sides if {
+	check := report.evaluation.past_only_check
+	before := object.get(check, "rows_before_cut", null)
+	after := object.get(check, "rows_after_cut", null)
+	is_number(before)
+	is_number(after)
+	before > 0
+	after > 0
+}
+
+first_change_field(check, field) := v if {
+	first := object.get(check, "first_change", null)
+	is_object(first)
+	v := object.get(first, field, null)
+	is_string(v)
+} else := "<unknown>"
+
+number_or_unknown(v) := v if {
+	is_number(v)
+} else := "<unknown>"
+
+changed_column_count(check) := count(columns) if {
+	columns := object.get(check, "changed_columns", null)
+	is_array(columns)
+} else := "<unknown>"
 
 threshold_reason := "no valid decision threshold"
 

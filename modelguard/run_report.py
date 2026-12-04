@@ -49,8 +49,54 @@ class ReportData(BaseModel):
     dataset_hash: str | None = Field(default=None, pattern=SHA256)
 
 
+Count = Annotated[int, Field(ge=0)]
+
+
+class JoinedTableCounts(BaseModel):
+    model_config = _LENIENT_PRESENCE
+
+    file: str | None = None
+    train_rows: Count | None = None
+    holdout_rows: Count | None = None
+    dropped_rows: Count | None = None  # keyed to no event at all
+
+
+class RawSplit(BaseModel):
+    """How ModelGuard split the raw data by time before any feature code ran."""
+
+    model_config = _LENIENT_PRESENCE
+
+    event_table: str | None = None
+    cutoff: float | None = None
+    train_events: Count | None = None
+    holdout_events: Count | None = None
+    joined_tables: list[JoinedTableCounts] | None = None
+
+
+class FirstChange(BaseModel):
+    model_config = _LENIENT_PRESENCE
+
+    key: str | None = None
+    column: str | None = None
+
+
+class PastOnlyCheck(BaseModel):
+    """Did early holdout rows' features change when later rows were added? Rego judges the values."""
+
+    model_config = _LENIENT_PRESENCE
+
+    cut_fraction: float | None = None  # the range is policy's to check
+    cut_time: float | None = None
+    rows_before_cut: Count | None = None
+    rows_after_cut: Count | None = None
+    passed: bool | None = None
+    changed_rows: Count | None = None
+    changed_columns: list[str] | None = None
+    first_change: FirstChange | None = None
+
+
 class ReportEvaluation(BaseModel):
-    """How the evaluation was done: the threshold, its origin, the holdout, and segments."""
+    """How the evaluation was done: the threshold, its origin, the holdout, segments, and the split."""
 
     model_config = _LENIENT_PRESENCE
 
@@ -63,6 +109,8 @@ class ReportEvaluation(BaseModel):
     segment_column: str | None = None
     min_segment_size: int | None = Field(default=None, ge=1)
     excluded_segment_share: float | None = Field(default=None, ge=0, le=1)
+    raw_split: RawSplit | None = None
+    past_only_check: PastOnlyCheck | None = None
 
 
 class RunReport(BaseModel):

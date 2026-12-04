@@ -83,6 +83,7 @@ Each variant changes exactly one thing from the passing example.
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/missing-fairness.report.json` | `fairness` |
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/flag-rate-too-high.report.json` | `performance` |
 | `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/missing-threshold.report.json` | `evaluation` (recall, flag rate, and parity shown as skipped) |
+| `uv run modelguard check --manifest examples/sentrynet/model.yaml --report examples/sentrynet/variants/past-only-failed.report.json` | `evaluation` (holdout features changed when later rows were added) |
 
 ## On real data: SentryNet
 

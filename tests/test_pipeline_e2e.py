@@ -187,11 +187,20 @@ def test_train_step_sees_no_holdout_features(dumped_run):
     assert not {"features-holdout.parquet", "features-holdout-early.parquet", "features-train.parquet"} & owner_files
 
 
-def test_leaky_transform_is_recorded_as_failed(toy, tmp_path, monkeypatch):
+def _assert_past_only_deny(decision):
+    assert decision.allow is False
+    assert {v.rule for v in decision.violations} == {"evaluation"}
+    (violation,) = decision.violations
+    assert "column leak" in violation.msg and "row 42000" in violation.msg
+
+
+def test_leaky_transform_is_recorded_as_failed_and_denied(toy, tmp_path, monkeypatch):
     monkeypatch.setenv("TOY_MODE", "leaky-transform")
-    pc = _run(toy, tmp_path / "work").report.model_dump()["evaluation"]["past_only_check"]
+    result = _run(toy, tmp_path / "work")
+    pc = result.report.model_dump()["evaluation"]["past_only_check"]
     assert (pc["passed"], pc["changed_rows"], pc["changed_columns"]) == (False, 9000, ["leak"])
     assert pc["first_change"] == {"key": "42000", "column": "leak"}
+    _assert_past_only_deny(result.decision)
 
 
 def test_cached_transform_would_hide_the_leak_without_isolation(tmp_path):
@@ -230,9 +239,11 @@ def test_cached_transform_would_hide_the_leak_without_isolation(tmp_path):
 
 def test_cached_transform_is_caught_through_modelguard(toy, tmp_path, monkeypatch):
     monkeypatch.setenv("TOY_MODE", "cached-transform")
-    pc = _run(toy, tmp_path / "work").report.model_dump()["evaluation"]["past_only_check"]
+    result = _run(toy, tmp_path / "work")
+    pc = result.report.model_dump()["evaluation"]["past_only_check"]
     assert (pc["passed"], pc["changed_columns"]) == (False, ["leak"])
     assert pc["first_change"] == {"key": "42000", "column": "leak"}
+    _assert_past_only_deny(result.decision)
 
 
 @pytest.mark.parametrize(

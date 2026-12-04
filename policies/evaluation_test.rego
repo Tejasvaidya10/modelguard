@@ -195,3 +195,90 @@ test_excluded_share_checked_without_threshold if {
 	]))
 	rules(d) == {"evaluation", "fairness"}
 }
+
+# --- past-only check (0.3) --------------------------------------------------
+
+past_only_malformed := {"Past-only check result missing or malformed (evaluation.past_only_check)"}
+
+past_only_path := "/report/evaluation/past_only_check"
+
+msgs(d) := {v.msg | some v in d.violations}
+
+test_past_only_golden_passes if not "evaluation" in rules(decide(golden))
+
+test_past_only_missing_denies if {
+	msgs(decide(variant([rm(past_only_path)]))) == past_only_malformed
+}
+
+test_past_only_not_an_object_denies if {
+	msgs(decide(variant([put(past_only_path, "x")]))) == past_only_malformed
+}
+
+test_past_only_passed_not_boolean_denies if {
+	msgs(decide(variant([put(concat("/", [past_only_path, "passed"]), "true")]))) == past_only_malformed
+}
+
+test_past_only_passed_missing_denies if {
+	msgs(decide(variant([rm(concat("/", [past_only_path, "passed"]))]))) == past_only_malformed
+}
+
+test_past_only_cut_fraction_out_of_range_denies if {
+	every cut in [0, 1, -0.5, 1.5, "0.5"] {
+		msgs(decide(variant([put(concat("/", [past_only_path, "cut_fraction"]), cut)]))) == past_only_malformed
+	}
+}
+
+test_past_only_cut_fraction_missing_denies if {
+	msgs(decide(variant([rm(concat("/", [past_only_path, "cut_fraction"]))]))) == past_only_malformed
+}
+
+test_past_only_empty_side_is_one_violation if {
+	d := decide(variant([
+		put(concat("/", [past_only_path, "rows_after_cut"]), 0),
+		put(concat("/", [past_only_path, "passed"]), false),
+	]))
+	msgs(d) == {"Past-only check compared no rows on one side of the cut"}
+}
+
+test_past_only_empty_early_side_denies if {
+	d := decide(variant([put(concat("/", [past_only_path, "rows_before_cut"]), 0)]))
+	msgs(d) == {"Past-only check compared no rows on one side of the cut"}
+}
+
+test_past_only_row_count_missing_or_not_a_number_denies if {
+	every op in [rm(concat("/", [past_only_path, "rows_after_cut"])), put(concat("/", [past_only_path, "rows_before_cut"]), "9")] {
+		msgs(decide(variant([op]))) == {"Past-only check compared no rows on one side of the cut"}
+	}
+}
+
+failed_past_only := [
+	put(concat("/", [past_only_path, "passed"]), false),
+	put(concat("/", [past_only_path, "changed_rows"]), 9000),
+	put(concat("/", [past_only_path, "changed_columns"]), ["leak"]),
+	add(concat("/", [past_only_path, "first_change"]), {"key": "42000", "column": "leak"}),
+]
+
+test_past_only_failed_names_column_and_row if {
+	d := decide(variant(failed_past_only))
+	msgs(d) == {"Holdout features changed when later rows were added: column leak first changed at row 42000 (9000 rows, 1 columns)"}
+}
+
+test_past_only_failed_without_details_still_denies if {
+	d := decide(variant([put(concat("/", [past_only_path, "passed"]), false)]))
+	msgs(d) == {"Holdout features changed when later rows were added: column <unknown> first changed at row <unknown> (0 rows, 0 columns)"}
+}
+
+test_past_only_failed_with_malformed_first_change_still_denies if {
+	d := decide(variant([
+		put(concat("/", [past_only_path, "passed"]), false),
+		add(concat("/", [past_only_path, "first_change"]), "k1"),
+		put(concat("/", [past_only_path, "changed_columns"]), "leak"),
+		rm(concat("/", [past_only_path, "changed_rows"])),
+	]))
+	msgs(d) == {"Holdout features changed when later rows were added: column <unknown> first changed at row <unknown> (<unknown> rows, <unknown> columns)"}
+}
+
+test_past_only_runs_without_a_threshold if {
+	d := decide(variant([rm("/report/evaluation/decision_threshold"), rm(past_only_path)]))
+	"Past-only check result missing or malformed (evaluation.past_only_check)" in msgs(d)
+}

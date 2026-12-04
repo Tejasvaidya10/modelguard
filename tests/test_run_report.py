@@ -21,6 +21,17 @@ GOLDEN_OPA_INPUT = {
         "holdout_rows": 177162, "holdout_positives": 6125, "train_rows": 413378,
         "label_column": "isFraud", "segment_column": "card6",
         "min_segment_size": 1000, "excluded_segment_share": 0.0042,
+        "raw_split": {
+            "event_table": "train_transaction.csv", "cutoff": 10454400.0,
+            "train_events": 413378, "holdout_events": 177162,
+            "joined_tables": [
+                {"file": "train_identity.csv", "train_rows": 103211, "holdout_rows": 41022, "dropped_rows": 0}
+            ],
+        },
+        "past_only_check": {
+            "cut_fraction": 0.5, "cut_time": 15000000.0, "rows_before_cut": 88581, "rows_after_cut": 88581,
+            "passed": True, "changed_rows": 0, "changed_columns": [],
+        },
     },
 }
 
@@ -202,3 +213,56 @@ def test_recall_out_of_range_rejected(tmp_path, golden_report_dict):
     golden_report_dict["metrics"]["recall_at_threshold"] = 1.1
     with pytest.raises(InputError, match="metrics.recall_at_threshold"):
         _load(tmp_path, golden_report_dict)
+
+
+# --- 0.3: raw split and past-only check ------------------------------------------
+
+PAST_ONLY_REJECT = [
+    ("past_only_check", None, "x"),
+    ("past_only_check", "passed", "yes"),
+    ("past_only_check", "passed", 1),
+    ("past_only_check", "changed_rows", -1),
+    ("past_only_check", "rows_before_cut", 1.5),
+    ("past_only_check", "changed_columns", "leak"),
+    ("past_only_check", "first_change", "k1"),
+    ("past_only_check", "cut_fraction", "0.5"),
+    ("raw_split", "train_events", -5),
+    ("raw_split", "joined_tables", "x"),
+    ("raw_split", "cutoff", "10"),
+]
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "value"), PAST_ONLY_REJECT, ids=[f"{s}.{f}={v!r}" for s, f, v in PAST_ONLY_REJECT]
+)
+def test_past_only_and_raw_split_types(tmp_path, golden_report_dict, section, field, value):
+    if field is None:
+        golden_report_dict["evaluation"][section] = value
+        loc = rf"evaluation\.{section}"
+    else:
+        golden_report_dict["evaluation"][section][field] = value
+        loc = rf"evaluation\.{section}\.{field}"
+    with pytest.raises(InputError, match=loc):
+        load_report(write_json(tmp_path / "r.json", golden_report_dict))
+
+
+def test_null_first_change_is_absent_from_opa_input(tmp_path, golden_report_dict):
+    assert golden_report_dict["evaluation"]["past_only_check"]["first_change"] is None
+    out = load_report(write_json(tmp_path / "r.json", golden_report_dict)).to_opa_input()
+    assert "first_change" not in out["evaluation"]["past_only_check"]
+    assert out["evaluation"]["past_only_check"]["changed_columns"] == []
+
+
+def test_failed_past_only_check_passes_through(tmp_path, golden_report_dict):
+    check = golden_report_dict["evaluation"]["past_only_check"]
+    check.update(passed=False, changed_rows=9000, changed_columns=["leak"], first_change={"key": "42000", "column": "leak"})
+    out = load_report(write_json(tmp_path / "r.json", golden_report_dict)).to_opa_input()
+    assert out["evaluation"]["past_only_check"]["first_change"] == {"key": "42000", "column": "leak"}
+    assert out["evaluation"]["past_only_check"]["passed"] is False
+
+
+def test_missing_past_only_check_passes_through(tmp_path, golden_report_dict):
+    # Lenient about presence: the policy denies a missing check (exit 1), not the loader.
+    del golden_report_dict["evaluation"]["past_only_check"]
+    out = load_report(write_json(tmp_path / "r.json", golden_report_dict)).to_opa_input()
+    assert "past_only_check" not in out["evaluation"]
