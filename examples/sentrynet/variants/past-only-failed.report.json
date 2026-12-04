@@ -35,21 +35,21 @@
     "excluded_segment_share": 0.0042,
     "raw_split": {
       "event_table": "train_transaction.csv",
-      "cutoff": 10454400.0,
+      "cutoff": 10437998.1,
       "train_events": 413378,
       "holdout_events": 177162,
       "joined_tables": [
         {
           "file": "train_identity.csv",
-          "train_rows": 103211,
-          "holdout_rows": 41022,
+          "train_rows": 109911,
+          "holdout_rows": 34322,
           "dropped_rows": 0
         }
       ]
     },
     "past_only_check": {
       "cut_fraction": 0.5,
-      "cut_time": 15000000.0,
+      "cut_time": 13151860.0,
       "rows_before_cut": 88581,
       "rows_after_cut": 88581,
       "passed": false,
