@@ -3,6 +3,8 @@
 The CLI never decides anything. Pass, fail, and skipped all come from the
 policy's decision. Exit codes for `check` and `run`: 0 allow, 1 deny, 2 invalid
 input or gate error. `report` exits 0, or 2 when it can't read its inputs.
+`audit verify` exits 0 for an intact chain, 1 for a broken one, 2 when the log
+can't be read.
 """
 
 from __future__ import annotations
@@ -50,6 +52,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     if args.command == "report":
         return _report(args)
+    if args.command == "audit":
+        return _audit(args)
     try:
         manifest = load_manifest(args.manifest)
         report = load_report(args.report)
@@ -206,6 +210,33 @@ def _report(args: argparse.Namespace) -> int:
     return EXIT_ALLOW
 
 
+def _audit(args: argparse.Namespace) -> int:
+    from modelguard.audit import verify_log
+
+    if args.audit_command == "verify":
+        try:
+            result = verify_log(args.log, args.expect_tip)
+        except ModelGuardError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return EXIT_ERROR
+        if result.broken is not None:
+            b = result.broken
+            print(f"line {b.line} (seq {'?' if b.seq is None else b.seq}): {b.reason}")
+            return EXIT_DENY
+        print(f"ok: {result.entries} entries" + ("" if result.tip is None else f", tip seq {result.tip[0]} {result.tip[1]}"))
+        return EXIT_ALLOW
+    raise AssertionError(args.audit_command)  # argparse allows only the commands above
+
+
+def _tip_argument(text: str) -> tuple[int, str]:
+    from modelguard.audit import parse_tip
+
+    try:
+        return parse_tip(text)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e)) from e
+
+
 def _append_summary(markdown: str) -> None:
     """Best effort: the job summary is a convenience and must never change the exit code."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -254,4 +285,15 @@ def _parser() -> argparse.ArgumentParser:
     report.add_argument("--owner-commit", help="the model repository commit")
     report.add_argument("--modelguard-repository", help="the ModelGuard repository, owner/name")
     report.add_argument("--audit-tip", help="the audit log tip, SEQ:sha256:HEX")
+
+    audit = sub.add_parser("audit", help="The hash-chained audit log of main-branch decisions.")
+    audit_sub = audit.add_subparsers(dest="audit_command", required=True)
+    verify = audit_sub.add_parser(
+        "verify", help="Check the chain: exit 0 if intact, 1 naming the first bad entry, 2 if unreadable."
+    )
+    verify.add_argument("--log", required=True, type=Path, help="path to audit.jsonl")
+    verify.add_argument(
+        "--expect-tip", action="append", default=[], type=_tip_argument, metavar="SEQ:sha256:HEX",
+        help="a recorded tip the log must still contain (repeatable)",
+    )
     return parser
