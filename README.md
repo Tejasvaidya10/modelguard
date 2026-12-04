@@ -7,8 +7,10 @@ promoted to production. It's modeled on how banks control model risk (**SR 11-7-
 inspired by the guidance, not certified compliant).
 
 Every model declares what it is in a `model.yaml` manifest. ModelGuard then fetches the
-training data, runs the owner's feature and training commands, and **computes every metric
-itself on a holdout the owner's training code never sees**. [OPA](https://www.openpolicyagent.org/)
+training data, splits it by time before any of the owner's code builds features, runs the
+owner's feature and training commands, and **computes every metric itself on a holdout the
+owner's training code never sees**. Feature code sees holdout rows only without labels, and
+ModelGuard checks that their features use only the past. [OPA](https://www.openpolicyagent.org/)
 policies decide, rule by rule, whether that model may ship. The minimum thresholds for each
 risk tier are owned by the risk function, not by the model owner. A manifest can set a
 stricter bar than its tier, never a looser one.
@@ -29,7 +31,7 @@ permissions:
   contents: read
 jobs:
   modelguard:
-    uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.2
+    uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.3
     with:
       manifest: model.yaml
     secrets:
@@ -115,9 +117,10 @@ driving it.
 
 **Known limitations.**
 
-- The features command sees the full raw dataset, holdout rows and labels included, before
-  ModelGuard splits it, so SentryNet's graph features are built with future transactions. The
-  production fix is to split the raw data first, then build features
+- The runs above used ModelGuard 0.2, where the features command saw the full raw dataset,
+  holdout rows and labels included, before ModelGuard split it, so SentryNet's graph features
+  were built with future transactions. Fixed in 0.3.0: ModelGuard splits the raw data by time
+  first, and holdout features come from training-only state
   ([modelguard#17](https://github.com/Tejasvaidya10/modelguard/issues/17)).
 - Score PSI compares the model's scores on its own training rows with its holdout scores,
   which can overstate drift ([modelguard#4](https://github.com/Tejasvaidya10/modelguard/issues/4)).
@@ -181,12 +184,19 @@ Two more fields come with every decision:
 
 ## Independent validation (`modelguard run`)
 
-The manifest tells ModelGuard how to get the data and train, and how to evaluate:
+The manifest tells ModelGuard where the data comes from, how to build features and train,
+and how to evaluate:
 
 ```yaml
+data:                # training_dataset, dataset_hash, contains_pii, and:
+  event_table: {file: train_transaction.csv, key: TransactionID}  # the one time-stamped table
+  joined_tables:                                                  # optional; follow their event by key
+    - {file: train_identity.csv, key: TransactionID}
 training:            # run with `sh -c` from the manifest's directory, in order
   fetch: uv run sentrynet-fetch        # writes raw CSVs into $MODELGUARD_RAW_DIR
-  features: uv run sentrynet-features  # writes $MODELGUARD_FEATURES_PATH (parquet)
+  features:
+    fit: uv run sentrynet-features fit              # training rows -> features + fitted state
+    transform: uv run sentrynet-features transform  # holdout rows, no labels -> features
   train: uv run sentrynet-train        # reads $MODELGUARD_TRAIN_PATH, logs a pyfunc model,
                                        # writes its URI to $MODELGUARD_MODEL_URI_FILE
 evaluation:
@@ -195,21 +205,83 @@ evaluation:
   fairness_segment_column: card6
 ```
 
+The event table must hold the key column (unique and non-empty on every row), the time column
+and the label column. Each joined table's key column holds event keys, and a joined table must
+not hold the label. Paths are relative to the raw directory and end in `.csv`, and every CSV
+that `fetch` writes must be listed. ModelGuard 0.3 rejects the 0.2 manifest's single
+`features` command.
+
 `modelguard run` then:
 
 1. Runs `fetch`, and hashes the extracted CSVs itself (archives are ignored). The
-   `data_integrity` rule compares that hash with the manifest's.
-2. Runs `features`, then splits the result by time. The holdout goes into a private
-   directory that is never passed to the owner's commands.
-3. Runs `train` on the training split only. The model must carry its decision threshold,
-   and how it was chosen, as MLflow model metadata
+   `data_integrity` rule compares that hash with the manifest's. The full raw data then moves
+   to a private directory that is never passed to the owner's commands.
+2. Splits the raw CSVs by time. Event rows at or before the `train_fraction` quantile of the
+   time column go to training (ties too), later rows to the holdout. Joined rows follow their
+   event by key; rows whose key matches no event are dropped and counted in the report. Every
+   cell is copied byte for byte. The holdout files lose the label column, and ModelGuard keeps
+   the labels.
+3. Runs `features.fit` on the training rows. It writes the training features, and anything it
+   learned (encoders, lookup tables, history), into the fitted state directory.
+4. Runs `features.transform` twice on holdout rows without labels: first on the rows before
+   the holdout's median time, then on all of them. The fitted state is read-only, and its
+   contents must be unchanged afterwards. The second run's output is what the model is
+   evaluated on; the [past-only check](#the-past-only-check) compares the two.
+5. Runs `train` on the training features, with ModelGuard's labels attached. The model must
+   carry its decision threshold, and how it was chosen, as MLflow model metadata
    (`decision_threshold`, `threshold_selection`), because the threshold has to be picked
    without the holdout.
-4. Loads the model and computes everything gated: ROC-AUC, recall and flag rate at the
+6. Loads the model and computes everything gated: ROC-AUC, recall and flag rate at the
    threshold, approval-rate parity across segments, score PSI between train and holdout, and
    single-row p95 latency.
-5. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
+7. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
    with an allow, registers the model and prints the `registered ...` line.
+
+What each owner command gets:
+
+| Step | `$MODELGUARD_RAW_DIR` | Also gets | Writes |
+|---|---|---|---|
+| `fetch` | an empty directory | the caller's environment | the raw CSVs |
+| `features.fit` | training rows, labels included | `$MODELGUARD_FEATURE_STATE_DIR`, empty and writable | `$MODELGUARD_FEATURES_PATH` and the fitted state |
+| `features.transform`, twice | holdout rows, no label column | `$MODELGUARD_FEATURE_STATE_DIR`, read-only | `$MODELGUARD_FEATURES_PATH` |
+| `train` | not set | `$MODELGUARD_TRAIN_PATH`, `$MODELGUARD_MODEL_URI_FILE` | the model, and its URI |
+
+Feature outputs are parquet files with one row per event key of the raw data the command was
+given, in any order, and must include the event key column. Keys are matched as text: an
+integer key `7` matches `7`, not `007`. If the fit output has a label column, it must equal
+ModelGuard's labels. Transform output must not have one, and must have the fairness segment
+column.
+
+**Transform must not keep state between runs.** The only state a transform run may read is
+the fitted state directory, and the only file it may write is its output. ModelGuard gives
+each feature run new, empty `TMPDIR`, `HOME` and `XDG_CACHE_HOME` directories (deleted after
+the run), a new output path, and only its own raw directory. The early run's output is moved
+away before the full run starts. Package caches named by their own variables, such as
+`UV_CACHE_DIR`, are left as the caller set them: they hold packages, not owner state. Writes
+to a hard-coded absolute path (such as `/tmp/x`) or into the owner's checkout aren't
+isolated. The contract forbids them, and the threat model doesn't cover an owner working
+around it on purpose. `fetch` and `train` keep the normal environment.
+
+### The past-only check
+
+A holdout feature may use the fitted state and the row's own past, never later rows.
+ModelGuard checks this itself. It cuts the holdout at its median time (`cut_fraction` 0.5, a
+ModelGuard constant), and every row before the cut must come out of the early transform run
+exactly as it comes out of the full run. The comparison is exact: two missing values are
+equal, numbers compare by value (3 equals 3.0), and anything else must be equal as a Python
+value. A transform that isn't deterministic fails the check, because an unstable feature
+can't be verified.
+
+**Exact comparison stays.** If a legitimate feature differs in the last bit between the two
+runs, that's a design question to raise with the column named, never a quietly added
+tolerance. The code has no tolerance to turn up.
+
+The result goes in the report as `evaluation.past_only_check`. It names the first changed row
+by key and lists the changed columns, never a value. The `evaluation` rule denies a failed
+check, a missing or malformed one, and one with no rows on a side of the cut.
+
+One cut proves that no row before it depends on rows after it. It doesn't catch a row that
+depends on later rows within the same half.
 
 ModelGuard keeps the output of the owner's commands in log files in the workdir instead of
 printing it. When a command fails, only the last 20 lines of its stderr are shown, in the log
@@ -244,13 +316,17 @@ docker compose down -v
   commands run in the same job as ModelGuard, so determined code could read the holdout from
   disk or patch ModelGuard. Real isolation (separate jobs or runners, the holdout never on the
   owner's filesystem, signed artifacts) is the production answer and isn't built.
-- **Feature code sees every row.** The owner's `features` command runs over all of the raw
-  data, including the holdout period, before ModelGuard splits it. A feature that uses the
-  label or looks forward in time (target encoding, a scaler fit on all rows, a future-looking
-  window) would leak into the holdout, and the gate wouldn't notice. Label-based encodings
-  belong in `train`, which only gets the training split. The production answer is to split
-  the raw rows by time before features are built, with a fit/transform contract for feature
-  code ([modelguard#17](https://github.com/Tejasvaidya10/modelguard/issues/17)).
+- **Training features may use later training rows.** `features.fit` runs over the whole
+  training period at once, so a training row's features can depend on rows later in that
+  period (SentryNet's graph features come from a graph of every training transaction). The
+  holdout stays honest, because holdout features come only from the fitted state and each
+  row's own past. It does create train/holdout skew: the model learns from features built
+  with more information than it is scored with.
+- **The past-only check has one cut.** It catches a holdout feature that uses rows after the
+  holdout's median time, not one that looks ahead within the same half.
+- **Run isolation covers the usual places.** Each feature run gets fresh `TMPDIR`, `HOME` and
+  `XDG_CACHE_HOME`, but a transform that writes to a hard-coded absolute path or into the
+  owner's checkout could still pass results from the early run to the full run.
 - **The segment column is still the owner's choice.** An owner could pick an attribute whose
   segments happen to look balanced. The risk floors only stop rows from being hidden in tiny
   segments. The column is shown on every decision for the validator to judge; the production

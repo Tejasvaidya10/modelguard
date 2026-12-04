@@ -2,7 +2,7 @@
 #
 #   jobs:
 #     modelguard:
-#       uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.2
+#       uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.3
 #       with:
 #         manifest: model.yaml
 #       secrets:
@@ -113,7 +113,7 @@ jobs:
           MLFLOW_DISABLE_AGENT_HINT: "1"
         run: |
           # job.workflow_sha is a tag object's SHA when the caller pins an annotated
-          # tag (@v0.2); record the commit the checkout resolved it to.
+          # tag (@v0.3); record the commit the checkout resolved it to.
           MODELGUARD_COMMIT="$(git -C "$MODELGUARD_SRC" rev-parse HEAD)"
           export MODELGUARD_COMMIT
           echo "ModelGuard commit $MODELGUARD_COMMIT"
