@@ -19,10 +19,10 @@ Built to match what large bank platform and ML teams (e.g., Truist) post for:
 | Manifest-driven integration and onboarding | `model.yaml` manifest is the single onboarding contract |
 | Policy-as-code enforcement | OPA/Rego gates block non-compliant promotions |
 | CI/CD abstraction layers | One reusable GitHub Actions workflow any model repo can call |
-| Lifecycle automation | Train, validate, register, deploy, monitor, roll back |
-| Auditability and governance | Hash-chained audit log of every promotion decision |
-| Containers and Kubernetes | Deployed to k3s via Helm, provisioned with Terraform |
-| Observability | Prometheus metrics, Grafana dashboards, drift alerts |
+| Lifecycle automation | Train, validate, register (built); deploy, monitor, roll back (designed, not built) |
+| Auditability and governance | Hash-chained audit log of every `main` release decision, in git |
+| Containers and Kubernetes | k3s via Helm, provisioned with Terraform (designed, not built) |
+| Observability | Prometheus metrics, Grafana dashboards, drift alerts (designed, not built) |
 
 ## 3. Architecture
 
@@ -34,13 +34,17 @@ flowchart LR
     D --> E{OPA policy gate}
     E -->|deny| F[Fail build<br/>reasons in PR comment]
     E -->|allow| G[MLflow Registry<br/>stage: Staging to Production]
-    E --> H[(Audit log<br/>Postgres, hash-chained)]
+    E --> H[(Audit log<br/>git JSONL, hash-chained)]
     G --> I[Model service<br/>FastAPI on k3s]
     I --> J[Prometheus + Grafana]
     J -->|drift alert| K[Auto rollback<br/>to last approved version]
     K --> H
     C <--> L[(SeaweedFS<br/>S3-compatible artifacts)]
 ```
+
+Built: everything up to the registry, the validation report and the audit log. The model
+service, monitoring and rollback (I, J, K), and a registry that persists between runs, are
+designed, not built. They need an always-on host (a registry and a serving cluster that stay up between runs), and this project runs only on ephemeral CI runners.
 
 ## 4. Components
 
@@ -126,48 +130,54 @@ Any model repo onboards with a single file:
 ```yaml
 # .github/workflows/release.yml in a model repo
 name: release
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
 jobs:
   modelguard:
-    uses: tejasvaidya/modelguard/.github/workflows/release.yml@v1
+    permissions:
+      contents: write   # the audit job appends main decisions to the audit branch
+    concurrency:
+      group: modelguard-${{ github.ref }}
+      cancel-in-progress: false
+    uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.4
     with:
       manifest: model.yaml
 ```
 
-The shared workflow handles: environment setup, training, evaluation, report generation, policy check (`conftest` / `opa eval`), MLflow registration, Helm deploy, and audit logging. Teams never copy pipeline code.
+The shared workflow handles: environment setup, training, independent evaluation, the validation report, the policy check (`opa eval`), MLflow registration, and audit logging. Teams never copy pipeline code. (Helm deploy belongs to Phase 4, which is designed, not built.)
 
 ### 4.4 Validation report
 
-Auto-generated per run (Markdown + PDF), written for a model risk reviewer:
-- Model summary from the manifest
-- Performance metrics with thresholds and pass/fail
-- Drift analysis (PSI/KS per feature)
-- Fairness check results
-- Policy decision with every rule evaluated
-- Links to MLflow run and dataset version
+Built in Phase 3 lite. Generated per run as Markdown only, written for a model risk reviewer, and used as the run's job summary:
+- The decision, and every rule passed, failed (with its messages) or skipped (with the reason)
+- Each gated metric next to the threshold the policy applied, and the policy's result for its rule
+- How the decision threshold was chosen
+- Segments, with excluded ones by name, and fairness results
+- Feature drift (PSI per feature, informational)
+- The raw split and the past-only check
+- Provenance: commits, policy digest, dataset hash, the sha256 of `report.json` and `decision.json`, the run link
+
+Why Markdown and no PDF: it renders directly in the GitHub job summary, diffs in git, and needs no PDF toolchain in CI. A PDF adds a rendering dependency and nothing a reviewer needs.
 
 ### 4.5 Audit log
 
-Postgres append-only table. Each row stores the hash of the previous row, so any edit breaks the chain and is detectable.
+Built in Phase 3 lite as an append-only JSONL file, `audit.jsonl`, on an orphan branch (`modelguard-audit`) in each model repo. Each line is one canonical JSON entry for one gate run attempt on `main` (allow, deny or error). It holds the previous entry's hash and its own, so any edit breaks the chain and is detectable. An entry records:
+- when the gate decided and when the entry was written;
+- the model and the decision, with an error kind (never an error message);
+- the violations and skipped rules;
+- the policy digest and OPA version, and the ModelGuard and owner commits;
+- the run id, attempt and link, and the registered version;
+- the sha256 of `report.json` and `decision.json`.
 
-```sql
-CREATE TABLE audit_log (
-    id            BIGSERIAL PRIMARY KEY,
-    ts            TIMESTAMPTZ NOT NULL DEFAULT now(),
-    model_name    TEXT NOT NULL,
-    model_version TEXT NOT NULL,
-    action        TEXT NOT NULL,      -- promote, deny, rollback
-    actor         TEXT NOT NULL,      -- CI run or human
-    policy_commit TEXT NOT NULL,      -- exact policy version used
-    decision      JSONB NOT NULL,     -- full OPA output
-    prev_hash     TEXT NOT NULL,
-    row_hash      TEXT NOT NULL
-);
-```
+It never holds data, feature values or row keys. A separate `audit` job, the only one with `contents: write`, appends entries and never force-pushes. `modelguard audit verify` walks the chain and names the first bad line, and `--expect-tip` checks it against a tip recorded in a job summary or the evidence index. PR runs aren't logged.
 
-Include a `verify_chain.py` script that walks the table and proves integrity.
+Why git and not Postgres: an always-on database needs an always-on host, and this project runs only on ephemeral CI runners. A branch in the model repo is durable, free and versioned, and is written with the token the workflow already has. The trade-off is honest: anyone with write access can rewrite the branch and recompute every hash, so the chain shows consistency, and the recorded tips are the anchor against a later rewrite. The production answer is an independent audit store that model owners can't write to (a separate repository written by a GitHub App, or a managed ledger or WORM storage). The README's "Audit log" section states the limits in full.
 
 ### 4.6 Serving, monitoring, rollback
+
+Designed, not built. They need an always-on host (a registry and a serving cluster that stay up between runs), and this project runs only on ephemeral CI runners.
 
 - FastAPI scoring service, containerized, deployed to k3s with Helm
 - Prometheus scrapes latency, request volume, and a rolling PSI on incoming features
@@ -191,9 +201,13 @@ Include a `verify_chain.py` script that walks the table and proves integrity.
 | Drift | Custom PSI/KS (reused from SentryNet) or Evidently |
 | Payload model | SentryNet fraud model (IEEE-CIS) |
 
+Built with: Python, MLflow, OPA/Rego, GitHub Actions, SeaweedFS, and git for the audit log (instead of Postgres). The orchestration, infrastructure-as-code, serving and monitoring rows belong to Phases 4–5, which are designed, not built.
+
 Optional: one deployment to Azure (Azure for Students credit) to show it runs on a managed cloud.
 
 ## 6. Repository structure
+
+The planned layout. `serving/`, `deploy/` and `monitoring/` belong to Phases 4–5, which are designed, not built; the README describes the code as built.
 
 ```
 modelguard/
@@ -228,15 +242,16 @@ modelguard/
 
 ## 7. Build plan
 
-| Phase | Scope | Done when |
-|---|---|---|
-| 1. Manifest + gate | Pydantic manifest schema, 4 to 6 Rego policies with tests, CLI that evaluates a manifest + metrics JSON | `modelguard check` prints allow/deny with reasons |
-| 2. Reusable pipeline | Shared GitHub Actions workflow, MLflow registration, SeaweedFS artifacts | SentryNet repo onboards with one file; bad model fails the PR |
-| 3. Audit + report | Hash-chained audit log, verify script, Markdown/PDF report | Every run produces a report and a verifiable audit row |
-| 4. Deploy + monitor | k3s + Helm + Terraform, FastAPI service, Prometheus/Grafana | Model served on home server with live dashboard |
-| 5. Drift rollback | Alert rule, rollback job, audit entry | Injected drift triggers automatic rollback end to end |
+| Phase | Scope | Done when | Status |
+|---|---|---|---|
+| 1. Manifest + gate | Pydantic manifest schema, 4 to 6 Rego policies with tests, CLI that evaluates a manifest + metrics JSON | `modelguard check` prints allow/deny with reasons | Built |
+| 2. Reusable pipeline | Shared GitHub Actions workflow, MLflow registration, SeaweedFS artifacts | SentryNet repo onboards with one file; bad model fails the PR | Built |
+| 3 lite. Audit + report | Hash-chained audit log in git (JSONL on an orphan branch), `modelguard audit verify`, Markdown validation report | Every run produces a report; every `main` run adds a verifiable audit entry | Built |
+| 4. Deploy + monitor | k3s + Helm + Terraform, FastAPI service, Prometheus/Grafana | Model served on home server with live dashboard | Designed, not built |
+| 5. Drift rollback | Alert rule, rollback job, audit entry | Injected drift triggers automatic rollback end to end | Designed, not built |
+| Persistent registry | MLflow registry and artifact store that persist between runs | Registered versions count up across runs | Designed, not built |
 
-Phases 1 to 3 are the MVP and the most distinctive part. Phases 4 and 5 make it a full platform.
+Phases 1 to 3 are the MVP and the most distinctive part. Phases 4 and 5 and the persistent registry are designed, not built. They need an always-on host (a registry and a serving cluster that stay up between runs), and this project runs only on ephemeral CI runners.
 
 ## 8. Stretch goals
 
@@ -248,26 +263,28 @@ Phases 1 to 3 are the MVP and the most distinctive part. Phases 4 and 5 make it 
 
 ## 9. Demo script (for interviews / README GIF)
 
-1. Push a model that meets thresholds: pipeline passes, model promoted, audit row written
+1. Push a model that meets thresholds: pipeline passes, model registered, audit entry written
 2. Push a model where owner equals validator: gate denies with a clear reason
-3. Inject drifted traffic: Grafana shows PSI climbing, alert fires, service rolls back automatically
-4. Tamper with an audit row in Postgres: `verify_chain.py` flags the break
+3. (Phases 4–5, designed, not built) Inject drifted traffic: Grafana shows PSI climbing, alert fires, service rolls back automatically
+4. Edit an entry in `audit.jsonl`: `modelguard audit verify` names the broken line
 
 ## 10. Resume bullets (draft)
 
 - Built a policy-as-code ML release platform enforcing SR 11-7-style model risk controls (performance thresholds, drift limits, separation of duties) with OPA, blocking non-compliant promotions in CI
-- Designed manifest-driven onboarding and a reusable GitHub Actions workflow, letting any model repo adopt the full train, validate, register, deploy pipeline with one config file
-- Implemented a hash-chained audit trail and automated drift-triggered rollback on a self-hosted k3s cluster with Prometheus/Grafana monitoring, provisioned via Terraform
+- Designed manifest-driven onboarding and a reusable GitHub Actions workflow, letting any model repo adopt the train, independently validate, gate and register pipeline with one config file
+- Implemented a hash-chained, verifiable audit log of every main-branch release decision, kept in git and written only by a least-privilege CI job, plus a Markdown validation report per run
 
 ## 11. Interview talking points
 
 - Why policy-as-code instead of manual review: consistency, versioned rules, every decision explainable and reproducible
 - How risk tiering changes the controls (tier 1 vs tier 3)
 - Separation of duties and why regulators care about it
-- Tradeoffs of hash-chained Postgres vs a managed ledger or WORM storage
+- Tradeoffs of a hash-chained log in git vs Postgres, a managed ledger or WORM storage, and what a recorded tip does and doesn't protect against
 - How the design maps to AWS (S3, ECS/EKS, DynamoDB, CloudWatch) or Azure if deployed in a bank
 
 ## 12. Honesty notes
 
 - "SR 11-7-style" means inspired by the guidance, not certified compliant
 - Describe infrastructure as self-hosted Kubernetes with S3-compatible storage; do not claim hands-on AWS from this project
+- Phases 4–5 (k3s, Helm, Terraform, the serving service, Prometheus/Grafana monitoring, drift rollback) and a persistent registry are designed, not built: do not claim them. They need an always-on host (a registry and a serving cluster that stay up between runs), and this project runs only on ephemeral CI runners.
+- The audit log proves internal consistency, not that history wasn't rewritten by someone with write access; say so

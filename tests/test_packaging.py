@@ -62,11 +62,13 @@ def test_installed_wheel_checks_with_default_policies(tmp_path):
     assert shutil.which("opa")  # the installed CLI still shells out to the real binary
 
 
-def test_version_is_0_3_0():
+def test_version_is_0_4_0():
     # Phase 2 broke Phase 1 manifests, so it shipped as 0.2.0 (callers use @v0.2).
     # 0.2.1 added the registration line; 0.2.2 keeps the decision artifact 90 days;
     # 0.2.3 checks the realized holdout share and never drops a violation.
     # 0.3.0 splits raw data before features (fit/transform), which breaks 0.2 manifests (@v0.3).
+    # 0.4.0 adds the audit log and the validation report; callers must grant
+    # contents: write on the calling job (@v0.4).
     from importlib.metadata import version
 
-    assert version("modelguard") == "0.3.0"
+    assert version("modelguard") == "0.4.0"
