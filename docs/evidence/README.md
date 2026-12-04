@@ -14,6 +14,8 @@ counts, and the decision.
 | [`sentrynet-pr4-demo-46335870403`](sentrynet-pr4-demo-46335870403/) | [46335870403](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403) | draft [SentryNet PR #4](https://github.com/Tejasvaidya10/SentryNet/pull/4) (demo, never merged) | `8f409ae` | sentrynet-fraud 1.1.0, tier 1 | DENY: performance (AUC 0.788 < 0.85), fairness (parity 0.794 < 0.80) |
 | [`sentrynet-pr5-demo-46335872792`](sentrynet-pr5-demo-46335872792/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792/attempts/1) (attempt 1) | draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) (demo, never merged) | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
 | [`sentrynet-pr5-demo-46335872792-attempt2`](sentrynet-pr5-demo-46335872792-attempt2/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792/attempts/2) (attempt 2) | re-run of draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) on ModelGuard 0.2.2 | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
+| [`sentrynet-pr6-47387978573`](sentrynet-pr6-47387978573/) | [47387978573](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47387978573) | [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6) | `b213930` | sentrynet-fraud 1.2.0, tier 1, on ModelGuard 0.3.0 | ALLOW |
+| [`sentrynet-main-47396129468`](sentrynet-main-47396129468/) | [47396129468](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47396129468) | push to `main` (merge of [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6)) | `5fa3880` | sentrynet-fraud 1.2.0, tier 1, on ModelGuard 0.3.0 | ALLOW; registered v1, alias `production` |
 
 ## Provenance
 
@@ -106,3 +108,31 @@ counts, and the decision.
 - Same decision as attempt 1 (DENY on `separation_of_duties` only), and the same AUC
   (0.8848724704870518) and threshold (0.38). New in 0.2.2: `excluded_segments` lists the
   small `card6` segments by name, `<missing>` (745 rows) and `debit or credit` (1 row).
+
+### sentrynet-pr6-47387978573
+
+- The first SentryNet run on ModelGuard 0.3.0 (`@v0.3`). ModelGuard split the raw CSVs by time
+  before SentryNet's feature code ran: `features fit` on the training rows, then `features
+  transform` on the holdout without labels, twice. The log shows `ModelGuard commit f87799d`.
+- Artifact `modelguard-decision` (id 15870510163), zip digest
+  `sha256:d5d793d5ef973a1b11b34a739bf7f3a2ce32622e1a0c0640a3a115c5c443c8bd`, expires
+  2027-03-04.
+- `decision.json` sha256 `8db0daafd4cf3bbd88877994b9a7b35c9f7a32a45baadac8f0da3069f90ed43b`
+- `report.json` sha256 `c64320e119bb24a68368240528770ea383599580a7a8c4e5116f435b1eebd4b6`
+- AUC 0.887, recall 0.767 at threshold 0.32, flag rate 0.162, parity 0.826, score PSI 0.021.
+  `evaluation.past_only_check` passed: all 88,581 holdout rows before the cut were unchanged
+  when the later 88,581 were added. `evaluation.raw_split`: 413,378 training and 177,162
+  holdout events; `train_identity.csv` split 109,911 / 34,322, none dropped.
+
+### sentrynet-main-47396129468
+
+- Artifact `modelguard-decision` (id 15876076682), zip digest
+  `sha256:3d2ab6bab65e231f1417f4ea817d0cf94ceeabe8d63376e2e2e58e19467f4a4a`, expires
+  2027-03-04.
+- `decision.json` sha256 `8db0daafd4cf3bbd88877994b9a7b35c9f7a32a45baadac8f0da3069f90ed43b`
+  (byte-identical to the SentryNet PR #6 run's)
+- `report.json` sha256 `580bcf1895b7de0f93efec031e157a812f242a4ee1339c830ec9d72a346ea928`
+- The run log prints `registered sentrynet-fraud v1, alias production` and
+  `ModelGuard commit f87799d`.
+- Reproducibility: of the 42 report fields, only `latency_ms_p95` differs from the SentryNet PR #6
+  run (AUC 0.8869350741986488 and threshold 0.32 in both).
