@@ -3,10 +3,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from conftest import EXAMPLES, write_yaml
 from modelguard.errors import InputError
-from modelguard.manifest import FairnessCheck, load_manifest
+from modelguard.manifest import FairnessCheck, TableRef, load_manifest
 
 GOLDEN_TEXT = (EXAMPLES / "model.yaml").read_text()
 
@@ -202,3 +203,33 @@ def test_opa_input_includes_evaluation():
     opa = load_manifest(EXAMPLES / "model.yaml").to_opa_input()
     assert opa["evaluation"]["split"] == {"method": "temporal", "time_column": "TransactionDT", "train_fraction": 0.7}
     assert opa["requirements"]["min_recall"] == 0.60
+
+
+# --- 0.3: raw tables -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"file": "../x.csv", "key": "k"},
+        {"file": "sub/../x.csv", "key": "k"},
+        {"file": "/abs.csv", "key": "k"},
+        {"file": "x.txt", "key": "k"},
+        {"file": "a\\b.csv", "key": "k"},
+        {"file": "./x.csv", "key": "k"},
+        {"file": "a//b.csv", "key": "k"},
+        {"file": "  ", "key": "k"},
+        {"file": "x.csv", "key": "  "},
+        {"file": "x.csv", "key": "k", "extra": 1},
+        {"file": 3, "key": "k"},
+    ],
+    ids=["dotdot", "inner-dotdot", "absolute", "not-csv", "backslash", "dot-part", "empty-part", "blank-file",
+         "blank-key", "extra-field", "not-a-string"],
+)
+def test_table_ref_rejects_bad_paths(fields):
+    with pytest.raises(ValidationError):
+        TableRef(**fields)
+
+
+def test_table_ref_accepts_a_subdirectory():
+    assert TableRef(file="sub/x.csv", key="TransactionID").file == "sub/x.csv"

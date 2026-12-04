@@ -7,7 +7,7 @@ the model may ship is decided by the Rego policies, never here.
 from __future__ import annotations
 
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 import yaml
@@ -52,6 +52,37 @@ class ModelInfo(BaseModel):
         if isinstance(v, str) and not v.strip():
             return None
         return v
+
+
+class TableRef(BaseModel):
+    """One raw CSV the fetch command writes, and the column that keys its rows."""
+
+    model_config = _STRICT
+
+    file: str
+    key: str
+
+    @field_validator("file")
+    @classmethod
+    def _file_is_a_plain_relative_csv_path(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("must not be blank")
+        if "\\" in v:
+            raise ValueError("must use forward slashes")
+        path = PurePosixPath(v)
+        if path.is_absolute() or ".." in path.parts:
+            raise ValueError("must be a path inside the raw directory (relative, no '..')")
+        # The unlisted-file check compares exact paths, so only the canonical spelling is accepted.
+        if path.as_posix() != v:
+            raise ValueError("must be a plain path (no '.' parts, empty parts or trailing slash)")
+        if not v.endswith(".csv"):
+            raise ValueError("must name a .csv file")
+        return v
+
+    @field_validator("key")
+    @classmethod
+    def _key_not_blank(cls, v: str) -> str:
+        return _not_blank(v)
 
 
 class DataInfo(BaseModel):
