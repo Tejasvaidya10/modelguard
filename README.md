@@ -208,8 +208,9 @@ evaluation:
 The event table must hold the key column (unique and non-empty on every row), the time column
 and the label column. Each joined table's key column holds event keys, and a joined table must
 not hold the label. Paths are relative to the raw directory and end in `.csv`, and every CSV
-that `fetch` writes must be listed. ModelGuard 0.3 rejects the 0.2 manifest's single
-`features` command.
+that `fetch` writes must be listed. Only the listed CSVs reach the feature commands: other
+files `fetch` leaves, such as archives, are neither hashed nor passed on. ModelGuard 0.3
+rejects the 0.2 manifest's single `features` command.
 
 `modelguard run` then:
 
