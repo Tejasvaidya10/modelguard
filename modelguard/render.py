@@ -93,8 +93,14 @@ def render_text(decision: Decision, manifest: Manifest) -> str:
 
 
 def _md(value: Any) -> str:
-    """One table cell or inline value: no pipes or line breaks from model-repo text."""
-    return str(value).replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+    """One table cell or inline value: no pipes or line breaks from model-repo text.
+
+    `<` and `>` are escaped too, so a value like `<missing>` isn't swallowed as an HTML tag.
+    """
+    return (
+        str(value).replace("|", "\\|").replace("<", "\\<").replace(">", "\\>")
+        .replace("\r", " ").replace("\n", " ")
+    )
 
 
 def _fmt(value: Any) -> str:

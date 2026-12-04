@@ -1,12 +1,15 @@
-"""`modelguard check` and `modelguard run`: render the decision and map it to an exit code.
+"""`modelguard check`, `run` and `report`: render the decision and map it to an exit code.
 
 The CLI never decides anything. Pass, fail, and skipped all come from the
-policy's decision. Exit codes: 0 allow, 1 deny, 2 invalid input or gate error.
+policy's decision. Exit codes for `check` and `run`: 0 allow, 1 deny, 2 invalid
+input or gate error. `report` exits 0, or 2 when it can't read its inputs.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import os
 import signal
 import sys
@@ -43,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command == "run":
         return _run(args)
+    if args.command == "report":
+        return _report(args)
     try:
         manifest = load_manifest(args.manifest)
         report = load_report(args.report)
@@ -100,6 +105,54 @@ def _run(args: argparse.Namespace) -> int:
     return EXIT_ALLOW if result.decision.allow else EXIT_DENY
 
 
+def _read_json_object(path: Path) -> tuple[dict, str]:
+    """The parsed object and the sha256 of the file's bytes."""
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise ModelGuardError(f"cannot read {path}: {e.strerror or e}") from e
+    try:
+        parsed = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as e:
+        raise ModelGuardError(f"{path} is not valid JSON: {e}") from e
+    if not isinstance(parsed, dict):
+        raise ModelGuardError(f"{path} must hold a JSON object")
+    return parsed, f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def _report(args: argparse.Namespace) -> int:
+    from modelguard.registry import registration_line
+    from modelguard.validation_report import RunContext, render_validation_report
+
+    try:
+        report, report_sha = _read_json_object(args.report)
+        decision, decision_sha = _read_json_object(args.decision)
+        outcome = _read_json_object(args.outcome)[0] if args.outcome else {}
+    except ModelGuardError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    model = decision.get("model") if isinstance(decision.get("model"), dict) else {}
+    registered = outcome.get("registered")
+    attempt = args.run_attempt if args.run_attempt is not None else outcome.get("run_attempt")
+    decided_at = outcome.get("decided_at")
+    ctx = RunContext(
+        run_url=args.run_url,
+        run_attempt=attempt if isinstance(attempt, int) and not isinstance(attempt, bool) else None,
+        owner_repository=args.owner_repository,
+        owner_commit=args.owner_commit,
+        modelguard_repository=args.modelguard_repository,
+        registration=(
+            registration_line(str(model.get("name")), str(registered)) if isinstance(registered, str) else None
+        ),
+        decided_at=decided_at if isinstance(decided_at, str) else None,
+        report_sha256=report_sha,
+        decision_sha256=decision_sha,
+        audit_tip=args.audit_tip,
+    )
+    print(render_validation_report(report, decision, ctx))
+    return EXIT_ALLOW
+
+
 def _append_summary(markdown: str) -> None:
     """Best effort: the job summary is a convenience and must never change the exit code."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -133,4 +186,15 @@ def _parser() -> argparse.ArgumentParser:
         help="policy directory (default: the policies/ shipped with ModelGuard)",
     )
     run.add_argument("--format", choices=["text", "json"], default="text")
+
+    report = sub.add_parser("report", help="Write the Markdown validation report for a decision.")
+    report.add_argument("--report", required=True, type=Path, help="path to report.json")
+    report.add_argument("--decision", required=True, type=Path, help="path to decision.json")
+    report.add_argument("--outcome", type=Path, help="path to outcome.json (attempt, decision time, registration)")
+    report.add_argument("--run-url", help="link to the CI run")
+    report.add_argument("--run-attempt", type=int, help="the run attempt (default: from --outcome)")
+    report.add_argument("--owner-repository", help="the model repository, owner/name")
+    report.add_argument("--owner-commit", help="the model repository commit")
+    report.add_argument("--modelguard-repository", help="the ModelGuard repository, owner/name")
+    report.add_argument("--audit-tip", help="the audit log tip, SEQ:sha256:HEX")
     return parser
