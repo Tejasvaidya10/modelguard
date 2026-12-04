@@ -14,11 +14,13 @@ import os
 import signal
 import sys
 from pathlib import Path
+from typing import Any
 
 from modelguard.errors import ModelGuardError
 from modelguard.gate import evaluate
 from modelguard.manifest import load_manifest
-from modelguard.render import render_json, render_markdown, render_text
+from modelguard.outcome import error_kind_of, utc_timestamp, write_outcome
+from modelguard.render import render_json, render_text
 from modelguard.run_report import load_report
 
 
@@ -73,14 +75,19 @@ def _terminated(signum: int, frame: object) -> None:
 def _run(args: argparse.Namespace) -> int:
     commit = os.environ.get("MODELGUARD_COMMIT") or "unknown"
     signal.signal(signal.SIGTERM, _terminated)
+    model: dict | None = None
+    decided_at: str | None = None
     try:
         # Imported here so `modelguard check` never loads the pipeline dependencies.
-        from modelguard.pipeline import run_pipeline
+        from modelguard import pipeline
         from modelguard.registry import registration_line
 
-        result = run_pipeline(
+        m = load_manifest(args.manifest).model
+        model = {"name": m.name, "version": m.version, "risk_tier": m.risk_tier}
+        result = pipeline.run_pipeline(
             args.manifest, args.workdir, policies_dir=args.policies, register=args.register, commit=commit
         )
+        decided_at = utc_timestamp()
         registered = (
             registration_line(result.manifest.model.name, result.registered_version)
             if result.registered_version is not None
@@ -88,21 +95,67 @@ def _run(args: argparse.Namespace) -> int:
         )
         render = render_json if args.format == "json" else render_text
         output = render(result.decision, result.manifest)
-        summary = render_markdown(result.decision, result.manifest, result.report, commit, registration=registered)
-    except ModelGuardError as e:
-        print(f"error: {e}", file=sys.stderr)
-        _append_summary(f"## ModelGuard: ERROR\n\n```\n{e}\n```\n")
-        return EXIT_ERROR
-    except Exception as e:  # noqa: BLE001 - a crash must never exit 1 ("denied")
-        print(f"error: unexpected {type(e).__name__}: {e}", file=sys.stderr)
-        _append_summary(f"## ModelGuard: ERROR\n\n```\nunexpected {type(e).__name__}: {e}\n```\n")
-        return EXIT_ERROR
+        summary = _validation_report(result, registered, decided_at)
+    except BaseException as e:
+        # Every way out writes outcome.json first, a cancellation (SIGTERM) included.
+        code = _exit_code_of(e)
+        _write_outcome(args, exit_code=code, error_kind=error_kind_of(e), registered=None,
+                       decided_at=decided_at or utc_timestamp(), model=model)
+        if isinstance(e, ModelGuardError):
+            print(f"error: {e}", file=sys.stderr)
+            _append_summary(f"## ModelGuard: ERROR\n\n```\n{e}\n```\n")
+            return EXIT_ERROR
+        if isinstance(e, Exception):  # a crash must never exit 1 ("denied")
+            print(f"error: unexpected {type(e).__name__}: {e}", file=sys.stderr)
+            _append_summary(f"## ModelGuard: ERROR\n\n```\nunexpected {type(e).__name__}: {e}\n```\n")
+            return EXIT_ERROR
+        raise
+    code = EXIT_ALLOW if result.decision.allow else EXIT_DENY
+    _write_outcome(args, exit_code=code, error_kind=None, registered=result.registered_version,
+                   decided_at=decided_at, model=model)
     print(output)
     if registered:
         # stderr, with the progress lines: stdout stays the decision alone.
         print(registered, file=sys.stderr)
     _append_summary(summary)
-    return EXIT_ALLOW if result.decision.allow else EXIT_DENY
+    return code
+
+
+def _validation_report(result: Any, registered: str | None, decided_at: str) -> str:
+    """Render from the bytes written to report.json and decision.json, and save it beside them."""
+    from modelguard.validation_report import RunContext, render_validation_report
+
+    report_bytes, decision_bytes = result.report_path.read_bytes(), result.decision_path.read_bytes()
+    ctx = RunContext.from_env(
+        os.environ,
+        registration=registered,
+        decided_at=decided_at,
+        report_sha256=f"sha256:{hashlib.sha256(report_bytes).hexdigest()}",
+        decision_sha256=f"sha256:{hashlib.sha256(decision_bytes).hexdigest()}",
+    )
+    markdown = render_validation_report(json.loads(report_bytes), json.loads(decision_bytes), ctx)
+    (result.decision_path.parent / "validation-report.md").write_text(markdown, encoding="utf-8")
+    return markdown
+
+
+def _exit_code_of(exc: BaseException) -> int:
+    if isinstance(exc, SystemExit) and isinstance(exc.code, int) and exc.code not in (EXIT_ALLOW, EXIT_DENY):
+        return exc.code
+    if isinstance(exc, KeyboardInterrupt):
+        return 128 + signal.SIGINT
+    return EXIT_ERROR
+
+
+def _write_outcome(args: argparse.Namespace, **facts: Any) -> None:
+    """Best effort, like the summary: it must never change the exit code. A missing
+    outcome.json is recorded by the audit job as a cancelled run, never as allow."""
+    if args.outcome is None:
+        return
+    run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    try:
+        write_outcome(args.outcome, run_attempt=int(run_attempt) if run_attempt.isdigit() else None, **facts)
+    except OSError as e:
+        print(f"warning: cannot write {args.outcome} ({e.strerror or e})", file=sys.stderr)
 
 
 def _read_json_object(path: Path) -> tuple[dict, str]:
@@ -186,6 +239,10 @@ def _parser() -> argparse.ArgumentParser:
         help="policy directory (default: the policies/ shipped with ModelGuard)",
     )
     run.add_argument("--format", choices=["text", "json"], default="text")
+    run.add_argument(
+        "--outcome", type=Path,
+        help="also write outcome.json here: exit code, error kind, registered version, attempt, time, model",
+    )
 
     report = sub.add_parser("report", help="Write the Markdown validation report for a decision.")
     report.add_argument("--report", required=True, type=Path, help="path to report.json")

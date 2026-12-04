@@ -407,6 +407,82 @@ def test_cli_run_error_writes_step_summary(tmp_path, monkeypatch):
     assert summary.read_text().startswith("## ModelGuard: ERROR")
 
 
+# --- outcome.json and the validation report (0.4) ----------------------------------
+
+
+def test_cli_run_allow_writes_outcome_and_validation_report(toy, tmp_path, monkeypatch):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    outcome = tmp_path / "out" / "outcome.json"
+    assert _cli(toy, tmp_path / "work", "--outcome", str(outcome)) == 0
+    data = json.loads(outcome.read_text())
+    assert (data["exit_code"], data["error_kind"], data["registered"], data["run_attempt"]) == (0, None, None, 2)
+    assert data["model"] == {"name": "toy-model", "version": "0.1.0", "risk_tier": 3}
+    report = (tmp_path / "work" / "validation-report.md").read_text()
+    assert report.startswith("## ModelGuard: ALLOW toy-model 0.1.0 (tier 3)\n")
+    assert "### Provenance" in report
+    assert f"- Decided at: {data['decided_at']}" in report
+    text = summary.read_text()
+    assert text.startswith("## ModelGuard: ALLOW toy-model 0.1.0 (tier 3)\n")
+    assert "## Provenance" in text
+    assert text == report
+
+
+def test_cli_run_register_records_the_version_in_outcome(toy, tmp_path):
+    outcome = tmp_path / "outcome.json"
+    assert _cli(toy, tmp_path / "work", "--register", "--outcome", str(outcome)) == 0
+    assert json.loads(outcome.read_text())["registered"] == "1"
+    assert "\nregistered toy-model v1, alias production\n" in (tmp_path / "work" / "validation-report.md").read_text()
+
+
+def test_cli_run_deny_outcome(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mlflow.db")
+    manifest = _copy_toy(tmp_path / "toy", **{"model.validator": "toy-owner"})
+    outcome = tmp_path / "outcome.json"
+    assert _cli(manifest, tmp_path / "work", "--outcome", str(outcome)) == 1
+    data = json.loads(outcome.read_text())
+    assert (data["exit_code"], data["error_kind"]) == (1, None)
+    assert (tmp_path / "work" / "validation-report.md").read_text().startswith("## ModelGuard: DENY")
+
+
+def test_cli_run_error_outcome_has_kind_and_no_message(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{tmp_path}/mlflow.db")
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    manifest = _copy_toy(tmp_path / "toy", **{"training.fetch": "exit 3"})
+    outcome = tmp_path / "outcome.json"
+    assert _cli(manifest, tmp_path / "work", "--outcome", str(outcome)) == 2
+    text = outcome.read_text()
+    data = json.loads(text)
+    assert (data["exit_code"], data["error_kind"], data["registered"]) == (2, "pipeline", None)
+    assert data["model"] == {"name": "toy-model", "version": "0.1.0", "risk_tier": 3}
+    assert "exit 3" not in text and "fetch" not in text
+    assert summary.read_text().startswith("## ModelGuard: ERROR")
+    assert not (tmp_path / "work" / "validation-report.md").exists()
+
+
+def test_cli_run_bad_manifest_outcome_has_no_model(tmp_path):
+    bad = tmp_path / "model.yaml"
+    bad.write_text("model: [")
+    outcome = tmp_path / "outcome.json"
+    assert _cli(bad, tmp_path / "work", "--outcome", str(outcome)) == 2
+    data = json.loads(outcome.read_text())
+    assert (data["exit_code"], data["error_kind"], data["model"]) == (2, "input", None)
+
+
+def test_cli_run_unexpected_error_outcome(toy, tmp_path, monkeypatch):
+    def boom(*args, **kwargs):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr("modelguard.pipeline.run_pipeline", boom)
+    outcome = tmp_path / "outcome.json"
+    assert _cli(toy, tmp_path / "work", "--outcome", str(outcome)) == 2
+    text = outcome.read_text()
+    assert json.loads(text)["error_kind"] == "unexpected"
+    assert "kaboom" not in text
+
+
 def test_check_does_not_import_pipeline_deps():
     code = (
         "import modelguard.cli, sys; "
@@ -439,14 +515,19 @@ def test_sigterm_stops_owner_commands(tmp_path):
 
     manifest = _copy_toy(tmp_path / "toy", **{"training.fetch": "sleep 60 & echo $! > child.pid; wait"})
     env = {**os.environ, "MLFLOW_TRACKING_URI": f"sqlite:///{tmp_path}/mlflow.db"}
+    outcome = tmp_path / "outcome.json"
     proc = subprocess.Popen(
-        [sys.executable, "-m", "modelguard", "run", "--manifest", str(manifest), "--workdir", str(tmp_path / "work")],
+        [sys.executable, "-m", "modelguard", "run", "--manifest", str(manifest), "--workdir", str(tmp_path / "work"),
+         "--outcome", str(outcome)],
         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     pid = int(wait_for_text(tmp_path / "toy" / "child.pid", seconds=30))
     proc.send_signal(signal.SIGTERM)
-    assert proc.wait(timeout=10) not in (0, 1)  # an interrupted run is never allow or deny
+    code = proc.wait(timeout=10)
+    assert code not in (0, 1)  # an interrupted run is never allow or deny
     assert process_gone(pid), "owner command survived SIGTERM"
+    data = json.loads(outcome.read_text())
+    assert (data["exit_code"], data["error_kind"]) == (code, "cancelled")
 
 
 def test_report_lists_segments(allowed_run):
