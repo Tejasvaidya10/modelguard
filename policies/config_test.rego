@@ -33,8 +33,21 @@ test_unknown_tier_denies if {
 	d := decide(variant([put("/manifest/model/risk_tier", 9)]))
 	config_denied(d)
 
-	# No tier-floor-derived thresholds; only the owner's latency SLO remains.
-	object.keys(d.effective_thresholds) == {"max_latency_ms_p95"}
+	# No tier-floor-derived thresholds. The owner's latency SLO remains, and so
+	# do the config-wide floors, which the fairness and evaluation rules still apply.
+	object.keys(d.effective_thresholds) == {
+		"max_latency_ms_p95", "min_approval_rate_parity",
+		"min_holdout_fraction", "min_holdout_rows", "min_holdout_positives",
+		"min_segment_size", "max_excluded_segment_share",
+	}
+}
+
+# A floor missing from the config is left out, and the map is still defined.
+test_effective_thresholds_omit_a_missing_evaluation_floor if {
+	d := decide_with(without(["evaluation_floors/min_holdout_rows"]), golden)
+	is_object(d.effective_thresholds)
+	not "min_holdout_rows" in object.keys(d.effective_thresholds)
+	d.effective_thresholds.min_holdout_positives == 1000
 }
 
 test_config_not_loaded_denies if {

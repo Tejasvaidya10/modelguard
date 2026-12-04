@@ -28,9 +28,21 @@ test_golden_allows if {
 test_golden_effective_thresholds if {
 	d := decide(golden)
 	d.effective_thresholds == {
-		"min_auc": 0.85, "max_psi": 0.10, "max_latency_ms_p95": 150,
-		"min_recall": 0.60, "max_flag_rate": 0.30,
+		"min_auc": 0.85, "max_psi": 0.10, "min_recall": 0.60,
+		"max_flag_rate": 0.3, "max_latency_ms_p95": 150, "min_approval_rate_parity": 0.8,
+		"min_holdout_fraction": 0.2, "min_holdout_rows": 10000, "min_holdout_positives": 1000,
+		"min_segment_size": 1000, "max_excluded_segment_share": 0.05,
 	}
+}
+
+# A fairness floor is listed only for the checks that run.
+test_effective_thresholds_no_fairness_floor_when_no_check_runs if {
+	d := decide(variant([
+		put("/manifest/model/risk_tier", 3),
+		put("/manifest/requirements/fairness_checks", []),
+	]))
+	not "min_approval_rate_parity" in object.keys(d.effective_thresholds)
+	d.effective_thresholds.min_holdout_rows == 10000
 }
 
 test_rules_evaluated_order if {

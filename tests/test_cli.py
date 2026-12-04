@@ -56,6 +56,11 @@ def test_json_format(capsys):
     assert payload["allow"] is True
     assert payload["model"] == {"name": "sentrynet-fraud", "version": "1.4.0", "risk_tier": 1}
     assert payload["violations"] == []
+    assert payload["effective_thresholds"] == {
+        "min_auc": 0.85, "max_psi": 0.1, "min_recall": 0.6, "max_flag_rate": 0.3, "max_latency_ms_p95": 150,
+        "min_approval_rate_parity": 0.8, "min_holdout_fraction": 0.2, "min_holdout_rows": 10000,
+        "min_holdout_positives": 1000, "min_segment_size": 1000, "max_excluded_segment_share": 0.05,
+    }
 
 
 def test_golden_text_shows_threshold_and_columns(capsys):

@@ -157,6 +157,22 @@ effective_threshold["max_latency_ms_p95"] := limit if {
 	is_number(limit)
 }
 
+# One floor per fairness check that runs, and every evaluation floor. These
+# come from the config, not the tier, so they are listed even when the tier
+# config is broken: the fairness and evaluation rules still apply them.
+effective_threshold[key] := floor if {
+	some check in fairness_checks_to_run
+	floor := config_value(["fairness_floors", check])
+	is_number(floor)
+	key := concat("", ["min_", check])
+}
+
+effective_threshold[key] := floor if {
+	some key in evaluation_floor_keys
+	floor := floor_value(key)
+	is_number(floor)
+}
+
 # A comprehension is always defined, even when no threshold could be derived.
 effective_thresholds := {k: v | some k, v in effective_threshold}
 
