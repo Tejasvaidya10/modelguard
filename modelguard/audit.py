@@ -118,6 +118,8 @@ def schema_problem(entry: Mapping[str, Any]) -> str | None:
     if not (_is_int(entry["seq"]) and entry["seq"] >= 0):
         return f"seq must be a non-negative integer, got {entry['seq']!r}"
     for key in ("decided_at", "logged_at"):
+        if key == "decided_at" and entry[key] is None and entry["decision"] == "error":
+            continue  # no outcome.json, so no decision time: recorded as null, never invented
         if not (isinstance(entry[key], str) and _TIMESTAMP.fullmatch(entry[key])):
             return f"{key} must be a UTC timestamp like 2026-12-04T10:00:00Z, got {entry[key]!r}"
     model = entry["model"]

@@ -3,8 +3,9 @@
 The CLI never decides anything. Pass, fail, and skipped all come from the
 policy's decision. Exit codes for `check` and `run`: 0 allow, 1 deny, 2 invalid
 input or gate error. `report` exits 0, or 2 when it can't read its inputs.
-`audit verify` exits 0 for an intact chain, 1 for a broken one, 2 when the log
-can't be read.
+`audit verify` and `audit record` exit 0 when the chain is intact (and, for
+record, the entry is pushed), 1 when it's broken, 2 when the log can't be read
+or written.
 """
 
 from __future__ import annotations
@@ -225,7 +226,50 @@ def _audit(args: argparse.Namespace) -> int:
             return EXIT_DENY
         print(f"ok: {result.entries} entries" + ("" if result.tip is None else f", tip seq {result.tip[0]} {result.tip[1]}"))
         return EXIT_ALLOW
+    if args.audit_command == "record":
+        return _audit_record(args)
+    if args.audit_command == "init":
+        return _audit_init(args)
     raise AssertionError(args.audit_command)  # argparse allows only the commands above
+
+
+def _audit_record(args: argparse.Namespace) -> int:
+    from modelguard.audit_writer import ChainBrokenError, RunFacts, head_commit, record
+
+    facts = RunFacts(
+        run_id=args.run_id, run_attempt=args.run_attempt, run_url=args.run_url,
+        owner_repository=args.owner_repository, owner_commit=args.owner_commit,
+        modelguard_repository=args.modelguard_repository, modelguard_commit=args.modelguard_commit,
+    )
+    try:
+        result = record(args.repo_dir, args.artifact_dir, facts, branch=args.branch, max_attempts=args.max_attempts)
+    except ChainBrokenError as e:
+        print(f"{e}")
+        print("error: the audit log does not verify; nothing was appended", file=sys.stderr)
+        return EXIT_DENY
+    except ModelGuardError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    seq, digest = result.tip
+    where = f"{args.branch}@{head_commit(args.repo_dir) or 'unknown'}"
+    note = " (this run attempt was already logged)" if result.already_logged else ""
+    print(f"audit log tip: seq {seq}, {digest}{note}")
+    _append_summary(f"\nAudit log tip: seq {seq}, {digest} ({where}){note}\n")
+    return EXIT_ALLOW
+
+
+def _audit_init(args: argparse.Namespace) -> int:
+    from modelguard.audit_writer import BRANCH, init_branch_dir
+
+    try:
+        init_branch_dir(args.dir, modelguard_repository=args.modelguard_repository,
+                        modelguard_ref=args.modelguard_ref, toy=args.toy)
+    except ModelGuardError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"Wrote the {BRANCH} branch files to {args.dir}. Review them, commit them on an orphan branch "
+          f"named {BRANCH}, push it, and add a ruleset that blocks force pushes and deletion of it.")
+    return EXIT_ALLOW
 
 
 def _tip_argument(text: str) -> tuple[int, str]:
@@ -296,4 +340,25 @@ def _parser() -> argparse.ArgumentParser:
         "--expect-tip", action="append", default=[], type=_tip_argument, metavar="SEQ:sha256:HEX",
         help="a recorded tip the log must still contain (repeatable)",
     )
+
+    rec = audit_sub.add_parser(
+        "record", help="Append this run's entry to the audit branch and push it (the audit job; never forces)."
+    )
+    rec.add_argument("--repo-dir", required=True, type=Path, help="a checkout of the audit branch, with push rights")
+    rec.add_argument("--artifact-dir", required=True, type=Path, help="the downloaded modelguard-decision artifact")
+    rec.add_argument("--run-id", required=True, type=int)
+    rec.add_argument("--run-attempt", required=True, type=int, help="used only when outcome.json has no attempt")
+    rec.add_argument("--run-url", required=True)
+    rec.add_argument("--owner-repository", required=True)
+    rec.add_argument("--owner-commit", required=True)
+    rec.add_argument("--modelguard-repository", required=True)
+    rec.add_argument("--modelguard-commit", required=True)
+    rec.add_argument("--branch", default="modelguard-audit")
+    rec.add_argument("--max-attempts", type=int, default=5)
+
+    init = audit_sub.add_parser("init", help="Write a new audit branch's files for a person to review and push.")
+    init.add_argument("--dir", required=True, type=Path, help="an empty or new directory")
+    init.add_argument("--modelguard-repository", required=True, help="owner/name of ModelGuard")
+    init.add_argument("--modelguard-ref", required=True, help="the ModelGuard commit SHA audit-verify.yml runs")
+    init.add_argument("--toy", action="store_true", help="say the branch holds toy selftest entries")
     return parser

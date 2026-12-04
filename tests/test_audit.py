@@ -232,6 +232,15 @@ def test_schema_violations_rejected(log, changes, reason):
     assert reason in broken.reason
 
 
+def test_decided_at_may_be_null_only_for_an_error(log):
+    # No outcome.json means no decision time; the writer records null rather than invent one.
+    ok = _chain(2, seq_1={"decision": "error", "error_kind": "cancelled", "decided_at": None})
+    assert verify_log(_write(log, _lines(ok))).broken is None
+    bad = _chain(2, seq_1={"decided_at": None})
+    broken = verify_log(_write(log, _lines(bad))).broken
+    assert broken.line == 2 and "decided_at" in broken.reason
+
+
 def test_missing_key_rejected(log):
     entries = _chain(2)
     short = {k: v for k, v in entries[1].items() if k != "registered"}
