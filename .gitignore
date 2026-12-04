@@ -9,8 +9,9 @@ build/
 *.egg-info/
 .env
 
-# Superpowers process docs (specs, plans) stay local
+# Superpowers process docs (specs, plans) and its execution workspace stay local
 docs/superpowers/
+.superpowers/
 
 # Local working notes, never committed
 Claude outputs/
