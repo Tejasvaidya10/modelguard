@@ -26,7 +26,8 @@ class Timeouts:
     """Per-step limits in seconds. Generous enough for SentryNet's graph features."""
 
     fetch_s: float = 1200
-    features_s: float = 3600
+    fit_s: float = 3600
+    transform_s: float = 1800  # per run; transform runs twice
     train_s: float = 2700
 
 

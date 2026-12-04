@@ -22,6 +22,8 @@ golden := {
 			"training_dataset": "kaggle://competitions/ieee-fraud-detection",
 			"dataset_hash": golden_hash,
 			"contains_pii": false,
+			"event_table": {"file": "train_transaction.csv", "key": "TransactionID"},
+			"joined_tables": [{"file": "train_identity.csv", "key": "TransactionID"}],
 		},
 		"requirements": {
 			"min_auc": 0.85,
@@ -37,7 +39,10 @@ golden := {
 		},
 		"training": {
 			"fetch": "uv run sentrynet-fetch",
-			"features": "uv run sentrynet-features",
+			"features": {
+				"fit": "uv run sentrynet-features fit",
+				"transform": "uv run sentrynet-features transform",
+			},
 			"train": "uv run sentrynet-train",
 		},
 		"evaluation": {
