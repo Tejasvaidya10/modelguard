@@ -12,6 +12,14 @@ permissions:
 
 jobs:
   toy:
+    # The caller contract (see release.yml's header). On push to main the audit
+    # job writes toy entries to this repo's own modelguard-audit branch, so the
+    # real token, push and retry path runs before any model repo depends on it.
+    permissions:
+      contents: write
+    concurrency:
+      group: modelguard-${{ github.ref }}
+      cancel-in-progress: false
     uses: ./.github/workflows/release.yml
     with:
       manifest: model.yaml

@@ -2,18 +2,32 @@
 #
 #   jobs:
 #     modelguard:
-#       uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.3
+#       # Only the audit job uses write, and only on push to the default branch.
+#       permissions:
+#         contents: write
+#       # One run per ref at a time, so main runs decide and log in turn.
+#       concurrency:
+#         group: modelguard-${{ github.ref }}
+#         cancel-in-progress: false
+#       uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.4
 #       with:
 #         manifest: model.yaml
 #       secrets:
 #         KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
 #         KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
 #
+# Two jobs:
+# - gate runs the owner's commands and decides, read-only. It uploads only
+#   report.json, decision.json, validation-report.md and outcome.json: data,
+#   features, splits, and the trained model (which embeds statistics from the
+#   data) never leave the run.
+# - audit appends the decision to the repo's modelguard-audit branch. It is the
+#   only job with contents: write. It runs no owner code, installs ModelGuard
+#   from its lock file with no cache, and never force-pushes.
+#
 # ModelGuard runs from its own commit (job.workflow_sha), so the code, policies,
 # and stack definition are exactly what the caller's tag resolved to. Every
-# expression reaches a shell only through env:. Only report.json and
-# decision.json are uploaded: data, features, splits, and the trained model
-# (which embeds statistics from the data) never leave the run.
+# expression reaches a shell only through env:.
 name: modelguard-release
 
 on:
@@ -44,6 +58,8 @@ jobs:
   gate:
     runs-on: ubuntu-latest
     timeout-minutes: 150
+    permissions:
+      contents: read
     steps:
       - name: Check data access
         env:
@@ -107,6 +123,7 @@ jobs:
           MANIFEST: ${{ inputs.manifest }}
           MODELGUARD_SRC: ${{ github.workspace }}/.modelguard-src
           WORKDIR: ${{ runner.temp }}/modelguard
+          MODELGUARD_REPOSITORY: ${{ job.workflow_repository }}
           REGISTER: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           KAGGLE_USERNAME: ${{ secrets.KAGGLE_USERNAME }}
           KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
@@ -117,11 +134,11 @@ jobs:
           MODELGUARD_COMMIT="$(git -C "$MODELGUARD_SRC" rev-parse HEAD)"
           export MODELGUARD_COMMIT
           echo "ModelGuard commit $MODELGUARD_COMMIT"
-          args=(--manifest "$MANIFEST" --workdir "$WORKDIR")
+          args=(--manifest "$MANIFEST" --workdir "$WORKDIR" --outcome "$WORKDIR/outcome.json")
           if [ "$REGISTER" = "true" ]; then args+=(--register); fi
           uv run --with "modelguard[pipeline] @ file://${MODELGUARD_SRC}" modelguard run "${args[@]}"
 
-      - name: Upload the decision (report.json and decision.json only)
+      - name: Upload the decision (report, decision, validation report, outcome)
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -129,5 +146,83 @@ jobs:
           path: |
             ${{ runner.temp }}/modelguard/report.json
             ${{ runner.temp }}/modelguard/decision.json
+            ${{ runner.temp }}/modelguard/validation-report.md
+            ${{ runner.temp }}/modelguard/outcome.json
           if-no-files-found: ignore
           retention-days: 90 # the release evidence; GitHub caps it at the caller repo's limit
+
+  # Appends this run's decision (or error, or cancellation) to the hash-chained
+  # log on the modelguard-audit branch. Push to the default branch only: PR runs,
+  # and fork PRs especially, never write. It needs the caller job's
+  # contents: write; GitHub gives fork PRs a read-only token whatever the caller
+  # asks for, and this job is skipped for them anyway.
+  audit:
+    needs: gate
+    if: always() && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Pin ModelGuard
+        env:
+          SHA: ${{ job.workflow_sha }}
+          MG_REPO: ${{ job.workflow_repository }}
+        run: |
+          if [ -z "$SHA" ] || [ -z "$MG_REPO" ]; then
+            echo "::error::cannot resolve the ModelGuard commit (job.workflow_sha); refusing to run unpinned"
+            exit 2
+          fi
+          echo "ModelGuard $MG_REPO@$SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .modelguard-src
+          persist-credentials: false
+
+      # No cache: nothing the gate job (which ran owner code) wrote reaches this job.
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      # Locked, core dependencies only: nothing is resolved at run time in the job
+      # that holds the write token.
+      - name: Install ModelGuard (locked)
+        run: uv sync --locked --no-dev --project .modelguard-src
+
+      # A missing artifact (the gate was cancelled before uploading) becomes a
+      # "cancelled" entry rather than no entry.
+      - name: Download the gate's decision
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: modelguard-decision
+          path: ${{ runner.temp }}/decision
+
+      # Only the audit branch: an empty audit.jsonl to start with, no owner code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: modelguard-audit
+          path: audit-log
+          persist-credentials: true # for the push
+
+      - name: Record the decision in the audit log
+        env:
+          ARTIFACT_DIR: ${{ runner.temp }}/decision
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OWNER_REPOSITORY: ${{ github.repository }}
+          OWNER_COMMIT: ${{ github.sha }}
+          MODELGUARD_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          # job.workflow_sha can be a tag object's SHA; record the commit it resolved to.
+          MODELGUARD_COMMIT="$(git -C .modelguard-src rev-parse HEAD)"
+          uv run --locked --no-sync --project .modelguard-src modelguard audit record \
+            --repo-dir audit-log --artifact-dir "$ARTIFACT_DIR" \
+            --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" --run-url "$RUN_URL" \
+            --owner-repository "$OWNER_REPOSITORY" --owner-commit "$OWNER_COMMIT" \
+            --modelguard-repository "$MODELGUARD_REPOSITORY" --modelguard-commit "$MODELGUARD_COMMIT"
