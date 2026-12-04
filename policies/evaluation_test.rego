@@ -258,14 +258,14 @@ failed_past_only := [
 	add(concat("/", [past_only_path, "first_change"]), {"key": "42000", "column": "leak"}),
 ]
 
-test_past_only_failed_names_column_and_row if {
+test_past_only_failed_names_column_and_counts_not_row_key if {
 	d := decide(variant(failed_past_only))
-	msgs(d) == {"Holdout features changed when later rows were added: column leak first changed at row 42000 (9000 rows, 1 columns)"}
+	msgs(d) == {"Holdout features changed when later rows were added: column leak first changed (9000 rows, 1 columns)"}
 }
 
 test_past_only_failed_without_details_still_denies if {
 	d := decide(variant([put(concat("/", [past_only_path, "passed"]), false)]))
-	msgs(d) == {"Holdout features changed when later rows were added: column <unknown> first changed at row <unknown> (0 rows, 0 columns)"}
+	msgs(d) == {"Holdout features changed when later rows were added: column <unknown> first changed (0 rows, 0 columns)"}
 }
 
 test_past_only_failed_with_malformed_first_change_still_denies if {
@@ -275,7 +275,7 @@ test_past_only_failed_with_malformed_first_change_still_denies if {
 		put(concat("/", [past_only_path, "changed_columns"]), "leak"),
 		rm(concat("/", [past_only_path, "changed_rows"])),
 	]))
-	msgs(d) == {"Holdout features changed when later rows were added: column <unknown> first changed at row <unknown> (<unknown> rows, <unknown> columns)"}
+	msgs(d) == {"Holdout features changed when later rows were added: column <unknown> first changed (<unknown> rows, <unknown> columns)"}
 }
 
 test_past_only_runs_without_a_threshold if {

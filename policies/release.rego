@@ -541,9 +541,9 @@ violations contains {"rule": "evaluation", "msg": msg} if {
 	check := report.evaluation.past_only_check
 	check.passed == false
 	msg := sprintf(
-		"Holdout features changed when later rows were added: column %v first changed at row %v (%v rows, %v columns)",
+		"Holdout features changed when later rows were added: column %v first changed (%v rows, %v columns)",
 		[
-			first_change_field(check, "column"), first_change_field(check, "key"),
+			first_change_field(check, "column"),
 			number_or_unknown(object.get(check, "changed_rows", null)), changed_column_count(check),
 		],
 	)

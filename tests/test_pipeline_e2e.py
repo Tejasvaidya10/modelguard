@@ -191,7 +191,9 @@ def _assert_past_only_deny(decision):
     assert decision.allow is False
     assert {v.rule for v in decision.violations} == {"evaluation"}
     (violation,) = decision.violations
-    assert "column leak" in violation.msg and "row 42000" in violation.msg
+    assert "column leak" in violation.msg and "(9000 rows, 1 columns)" in violation.msg
+    # The row key stays in report.json and the validation report, never in the message.
+    assert "42000" not in violation.msg
 
 
 def test_leaky_transform_is_recorded_as_failed_and_denied(toy, tmp_path, monkeypatch):
