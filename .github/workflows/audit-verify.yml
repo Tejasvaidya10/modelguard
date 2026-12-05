@@ -1,0 +1,38 @@
+# Verifies the audit chain on every push to this branch, so a hand-made push
+# is checked too. ModelGuard is pinned by commit, and installed from its lock
+# file. Written by `modelguard audit init`.
+name: audit-verify
+
+on:
+  push:
+    branches: [modelguard-audit]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Tejasvaidya10/modelguard
+          ref: 3dec81b15a0992bd3c9184cf35063e7b84d5b8af
+          path: .modelguard-src
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          enable-cache: false
+
+      - name: Install ModelGuard (locked)
+        run: uv sync --locked --no-dev --project .modelguard-src
+
+      - name: Verify the chain
+        run: uv run --locked --no-sync --project .modelguard-src modelguard audit verify --log audit.jsonl
