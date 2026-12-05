@@ -60,7 +60,7 @@ whatever the caller asks for, and the audit job is skipped on every PR. **This i
 no fork PR has been run against a 0.4 caller.
 
 On a pull request the workflow fetches, trains, evaluates, and gates; a deny fails the check.
-On a push to `main` it does the same and, if the gate allows, registers the model in MLflow
+On a push to the default branch (`main`) it does the same and, if the gate allows, registers the model in MLflow
 with the alias `production` and prints `registered <name> v<N>, alias production` to the log
 and the job summary. Each run writes the [validation report](#validation-report) to the job
 summary and uploads `report.json`, `decision.json`, `validation-report.md` and `outcome.json`
@@ -272,8 +272,8 @@ rejects the 0.2 manifest's single `features` command.
 6. Loads the model and computes everything gated: ROC-AUC, recall and flag rate at the
    threshold, approval-rate parity across segments, score PSI between train and holdout, and
    single-row p95 latency.
-7. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
-   with an allow, registers the model and prints the `registered ...` line.
+7. Runs the gate, records the report and decision on the owner's MLflow run, and on a push to
+   the default branch with an allow, registers the model and prints the `registered ...` line.
 8. Writes `validation-report.md` beside `decision.json` and makes it the job summary. With
    `--outcome PATH` (CI passes it), it also writes `outcome.json` on every way out, errors and
    cancellation included: the exit code, the kind of error (never its message), the registered

@@ -62,6 +62,15 @@ def test_run_step_passes_outcome_and_repository():
     assert step["env"]["MODELGUARD_REPOSITORY"] == "${{ job.workflow_repository }}"
 
 
+DEFAULT_BRANCH_PUSH = "github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)"
+
+
+def test_register_and_audit_use_the_default_branch():
+    # The gate registers, and the audit job logs, on the same runs: pushes to the default branch.
+    assert _step("Run ModelGuard")["env"]["REGISTER"] == f"${{{{ {DEFAULT_BRANCH_PUSH} }}}}"
+    assert _workflow()["jobs"]["audit"]["if"] == f"always() && {DEFAULT_BRANCH_PUSH}"
+
+
 def test_gate_is_read_only():
     workflow = _workflow()
     assert workflow["jobs"]["gate"]["permissions"] == {"contents": "read"}
