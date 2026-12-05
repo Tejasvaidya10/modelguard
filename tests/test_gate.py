@@ -43,6 +43,8 @@ def test_golden_allows(golden):
     assert d.rules_skipped == ()
     assert d.effective_thresholds == {
         "min_auc": 0.85, "max_psi": 0.1, "max_latency_ms_p95": 150, "min_recall": 0.6, "max_flag_rate": 0.3,
+        "min_approval_rate_parity": 0.8, "min_holdout_fraction": 0.2, "min_holdout_rows": 10000,
+        "min_holdout_positives": 1000, "min_segment_size": 1000, "max_excluded_segment_share": 0.05,
     }
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", d.policy_digest)
     assert re.fullmatch(r"\d+\.\d+\.\d+.*", d.opa_version)

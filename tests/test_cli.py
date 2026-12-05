@@ -56,6 +56,11 @@ def test_json_format(capsys):
     assert payload["allow"] is True
     assert payload["model"] == {"name": "sentrynet-fraud", "version": "1.4.0", "risk_tier": 1}
     assert payload["violations"] == []
+    assert payload["effective_thresholds"] == {
+        "min_auc": 0.85, "max_psi": 0.1, "min_recall": 0.6, "max_flag_rate": 0.3, "max_latency_ms_p95": 150,
+        "min_approval_rate_parity": 0.8, "min_holdout_fraction": 0.2, "min_holdout_rows": 10000,
+        "min_holdout_positives": 1000, "min_segment_size": 1000, "max_excluded_segment_share": 0.05,
+    }
 
 
 def test_golden_text_shows_threshold_and_columns(capsys):
@@ -159,3 +164,43 @@ def test_null_fairness_is_policy_deny(tmp_path, golden_report_dict, capsys):
     report.write_text(json.dumps(golden_report_dict))
     assert main(["check", "--manifest", M, "--report", str(report)]) == 1
     assert "✗ fairness" in capsys.readouterr().out
+
+
+# --- modelguard report ----------------------------------------------------------
+
+EVIDENCE = REPO_ROOT / "docs" / "evidence" / "sentrynet-main-47396129468"
+
+
+def test_report_command(tmp_path, capsys):
+    import hashlib
+
+    report, decision = EVIDENCE / "report.json", EVIDENCE / "decision.json"
+    args = ["report", "--report", str(report), "--decision", str(decision)]
+    assert main(args + ["--run-url", "https://github.com/o/r/actions/runs/9", "--owner-commit", "abc"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("## ModelGuard: ALLOW sentrynet-fraud 1.2.0 (tier 1)\n")
+    for f in (report, decision):
+        assert f"sha256:{hashlib.sha256(f.read_bytes()).hexdigest()}" in out
+    assert "- Run: https://github.com/o/r/actions/runs/9" in out
+    assert "- Audit log tip: not recorded" in out
+
+    assert main(["report", "--report", str(tmp_path / "missing.json"), "--decision", str(decision)]) == 2
+    assert capsys.readouterr().err.startswith("error:")
+    bad = tmp_path / "bad.json"
+    bad.write_text("[1, 2]")
+    assert main(["report", "--report", str(report), "--decision", str(bad)]) == 2
+
+
+def test_report_command_reads_outcome(tmp_path, capsys):
+    outcome = tmp_path / "outcome.json"
+    outcome.write_text(json.dumps({
+        "exit_code": 0, "error_kind": None, "registered": "4", "run_attempt": 2,
+        "decided_at": "2026-12-04T10:00:00Z", "model": {"name": "sentrynet-fraud", "version": "1.2.0", "risk_tier": 1},
+    }))
+    args = ["report", "--report", str(EVIDENCE / "report.json"), "--decision", str(EVIDENCE / "decision.json"),
+            "--outcome", str(outcome), "--run-url", "u"]
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "\nregistered sentrynet-fraud v4, alias production\n" in out
+    assert "- Decided at: 2026-12-04T10:00:00Z" in out
+    assert "- Run: u (attempt 2)" in out

@@ -15,8 +15,12 @@ policies decide, rule by rule, whether that model may ship. The minimum threshol
 risk tier are owned by the risk function, not by the model owner. A manifest can set a
 stricter bar than its tier, never a looser one.
 
-> **Status:** Phase 2 of 5 (reusable pipeline with independent validation). Audit log,
-> deployment, and drift rollback come in later phases. See [`ModelGuard.md`](ModelGuard.md).
+> **Status:** Phases 1–3 built; 4–5 designed, not built. Built: the gate, the reusable
+> pipeline with independent validation, and Phase 3 "lite": a hash-chained [audit log](#audit-log)
+> in git and a Markdown [validation report](#validation-report). Deployment, monitoring and drift
+> rollback (Phases 4–5) and a persistent model registry are designed, not built. They need an
+> always-on host (a registry and a serving cluster that stay up between runs), and this project
+> runs only on ephemeral CI runners. See [`ModelGuard.md`](ModelGuard.md).
 
 ## Onboard a model repo: one file
 
@@ -31,7 +35,12 @@ permissions:
   contents: read
 jobs:
   modelguard:
-    uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.3
+    permissions:
+      contents: write
+    concurrency:
+      group: modelguard-${{ github.ref }}
+      cancel-in-progress: false
+    uses: Tejasvaidya10/modelguard/.github/workflows/release.yml@v0.4
     with:
       manifest: model.yaml
     secrets:
@@ -39,11 +48,24 @@ jobs:
       KAGGLE_KEY: ${{ secrets.KAGGLE_KEY }}
 ```
 
+The calling job grants `contents: write` because, on a push to the default branch,
+ModelGuard's `audit` job appends the decision to the repo's `modelguard-audit` branch. That job
+is the only one that uses write: the gate job, which runs your code, is read-only, and the
+audit job runs no owner code. The concurrency group makes runs for one branch decide and log
+one at a time. Create the audit branch once, before the first 0.4 run on `main`
+([Audit log](#audit-log)).
+
+Fork pull requests are expected to run read-only: GitHub documents a read-only token for them
+whatever the caller asks for, and the audit job is skipped on every PR. **This is unverified**:
+no fork PR has been run against a 0.4 caller.
+
 On a pull request the workflow fetches, trains, evaluates, and gates; a deny fails the check.
-On a push to `main` it does the same and, if the gate allows, registers the model in MLflow
+On a push to the default branch (`main`) it does the same and, if the gate allows, registers the model in MLflow
 with the alias `production` and prints `registered <name> v<N>, alias production` to the log
-and the job summary. Each run writes the decision to the job summary and uploads
-`report.json` and `decision.json` (nothing else) as artifacts.
+and the job summary. Each run writes the [validation report](#validation-report) to the job
+summary and uploads `report.json`, `decision.json`, `validation-report.md` and `outcome.json`
+(nothing else) as the `modelguard-decision` artifact. On `main`, the audit job then appends the
+decision to the [audit log](#audit-log).
 [SentryNet](https://github.com/Tejasvaidya10/SentryNet) is the reference model repo.
 
 ## Quickstart: gate a report by hand
@@ -107,9 +129,10 @@ Recall is measured at the model's own decision threshold, and PSI is score drift
 training split and the holdout.
 
 On each `main` run, ModelGuard registered the model and printed
-`registered sentrynet-fraud v1, alias production`. In Phase 2, MLflow runs inside each CI job,
-so the version is always v1; a persistent registry comes in Phase 3. Merges to `main` are
-human-approved by design: the gate can block a release, but only a person merges one.
+`registered sentrynet-fraud v1, alias production`. MLflow runs inside each CI job, so the
+version is always v1. A persistent registry is designed, not built. They need an always-on host (a registry and a serving cluster that stay up between runs), and this project runs only on ephemeral CI runners. Merges to
+`main` are human-approved by design: the gate can block a release, but only a person merges
+one.
 
 The two demos are draft PRs that fail on purpose and are never merged. SentryNet PR #2 was a
 real catch: making SentryNet's training reproducible pushed score drift over the limit. The
@@ -142,6 +165,10 @@ on 1.1.0), and score PSI rose from 0.005 to 0.021, still under its 0.10 limit.
 | `0` | Allowed |
 | `1` | Denied by policy (reasons printed) |
 | `2` | Invalid input or gate error: malformed manifest/report, OPA missing or failed, policy returned no decision. Never treated as allow. |
+
+`modelguard audit verify` and `audit record` use the same shape: `0` the chain is intact (and
+the entry was pushed), `1` it's broken, naming the first bad line, `2` the log can't be read or
+written. `modelguard report` exits `0`, or `2` when it can't read its inputs.
 
 ## How the rules work
 
@@ -245,8 +272,13 @@ rejects the 0.2 manifest's single `features` command.
 6. Loads the model and computes everything gated: ROC-AUC, recall and flag rate at the
    threshold, approval-rate parity across segments, score PSI between train and holdout, and
    single-row p95 latency.
-7. Runs the gate, records the report and decision on the owner's MLflow run, and on `main`
-   with an allow, registers the model and prints the `registered ...` line.
+7. Runs the gate, records the report and decision on the owner's MLflow run, and on a push to
+   the default branch with an allow, registers the model and prints the `registered ...` line.
+8. Writes `validation-report.md` beside `decision.json` and makes it the job summary. With
+   `--outcome PATH` (CI passes it), it also writes `outcome.json` on every way out, errors and
+   cancellation included: the exit code, the kind of error (never its message), the registered
+   version, the run attempt, when the gate finished, and the model. The audit job builds its
+   entry from these files.
 
 What each owner command gets:
 
@@ -289,7 +321,9 @@ tolerance. The code has no tolerance to turn up.
 
 The result goes in the report as `evaluation.past_only_check`. It names the first changed row
 by key and lists the changed columns, never a value. The `evaluation` rule denies a failed
-check, a missing or malformed one, and one with no rows on a side of the cut.
+check, a missing or malformed one, and one with no rows on a side of the cut. The deny message
+names the column and the counts, not the key, because it goes into `decision.json` and the
+audit log; the key stays in `report.json` and the validation report.
 
 One cut proves that no row before it depends on rows after it. It doesn't catch a row that
 depends on later rows within the same half.
@@ -312,6 +346,130 @@ docker compose down -v
 
 `tests/fixtures/toy-model/` is a complete example model repo with synthetic data; the
 `selftest` workflow runs it through the real reusable workflow on every ModelGuard PR.
+
+## Validation report
+
+Every run that reaches a decision writes `validation-report.md`, for a model risk reviewer:
+
+- the rules: passed, failed with their messages, or skipped with the reason;
+- each gated metric next to the threshold the policy applied and the policy's result for the
+  rule that checks it (the report never compares numbers itself);
+- how the decision threshold was chosen;
+- the segments, with excluded ones listed by name;
+- feature drift (informational, not gated);
+- the raw split and the past-only check;
+- provenance: the ModelGuard and owner commits, policy digest, OPA version, dataset hash, the
+  sha256 of `report.json` and `decision.json`, and the run link.
+
+It's the run's job summary, and it's uploaded with the decision. It's a pure function of the
+two JSON files and a few run facts, so it can be regenerated from evidence copies:
+
+```bash
+uv run modelguard report \
+  --report docs/evidence/sentrynet-main-47396129468/report.json \
+  --decision docs/evidence/sentrynet-main-47396129468/decision.json
+```
+
+Facts that aren't in the files (the run link, the owner commit, the audit tip) print as "not
+recorded" unless passed as flags, and so do thresholds missing from a pre-0.4 `decision.json`.
+It's Markdown, not PDF: it renders in the job summary and diffs in git.
+
+## Audit log
+
+Every gate decision on a model repo's default branch is appended to `audit.jsonl` on that
+repo's `modelguard-audit` branch: allow, deny or error, one entry per run attempt.
+
+**Who writes it.** Only the reusable workflow's `audit` job, with the run's `GITHUB_TOKEN`. It
+runs after the gate job, only on a push to the default branch, and it's the only job with
+`contents: write`. It runs no owner code, installs ModelGuard from its lock file with no
+cache, and never force-pushes. If two runs append at once, git rejects the stale push, and the
+job fetches the new tip, verifies it and appends on top (up to 5 attempts). Re-running the
+audit job never duplicates an entry.
+
+**What's in an entry.**
+- when the gate decided, and when the entry was written;
+- the model;
+- allow, deny or error. An error carries only its kind (`input`, `gate`, `pipeline`,
+  `unexpected` or `cancelled`), never the message;
+- the violations, and the skipped rules and checks;
+- the policy digest and OPA version;
+- the ModelGuard and owner commits;
+- the run id, attempt and link, and the registered version;
+- the sha256 of `report.json` and `decision.json`;
+- the previous entry's hash, and its own.
+
+Never data, feature values, row keys or owner output. Every attempt is its own entry, so
+re-running until green shows in the log.
+
+**What isn't logged: PR runs.** A same-repo PR can edit its own workflow and forge its
+artifact, and a fork PR has no write token, so the chain claims only "every decision made on
+`main`". A PR deny is still recorded:
+- as the failed check on the PR;
+- in the run's job summary (the validation report);
+- in the 90-day `modelguard-decision` artifact;
+- for runs worth keeping, in [`docs/evidence/`](docs/evidence/).
+
+**Where it starts.** Each repo's chain starts at `seq 0` with the 0.4 rollout. Earlier
+decisions are kept in [`docs/evidence/`](docs/evidence/), not in a chain. ModelGuard's own
+`modelguard-audit` branch holds toy entries from the selftest, not decisions about any real
+model.
+
+**Setting it up**, once per model repo, before the first 0.4 run on `main`. From a ModelGuard
+checkout:
+
+```bash
+uv run modelguard audit init --dir /tmp/audit-branch \
+  --modelguard-repository Tejasvaidya10/modelguard --modelguard-ref <ModelGuard commit SHA>
+```
+
+This writes an empty `audit.jsonl`, a `README.md` and `.github/workflows/audit-verify.yml`,
+which re-verifies the chain on every push to the branch, with ModelGuard pinned to that commit.
+Review them, commit them on an orphan branch named `modelguard-audit`, and push it. Then add a
+ruleset on that branch with **only** "Restrict deletions" and "Block force pushes". Don't add
+other rules: "Require signed commits", "Require a pull request before merging", "Restrict
+updates" or required status checks would block the audit job's own pushes (they're unsigned,
+direct pushes by `github-actions[bot]`), and decisions would stop being logged. If that
+happens, the audit job's error quotes the refusal.
+
+**Checking it.**
+
+```bash
+git fetch origin modelguard-audit
+git show origin/modelguard-audit:audit.jsonl > audit.jsonl
+uv run modelguard audit verify --log audit.jsonl
+uv run modelguard audit verify --log audit.jsonl --expect-tip 41:sha256:<hex>
+```
+
+`verify` prints `ok: N entries, tip seq S sha256:…` and exits 0, or names the first bad line
+and exits 1. The audit job runs it before and after every append.
+
+**What the chain proves, and what it doesn't.** It proves the log is internally consistent: no
+entry was edited, inserted, removed or reordered without every later hash being recomputed.
+It doesn't prove more:
+- Anyone with write access to the model repo can rewrite the branch, recompute every hash from
+  the edit onward and force-push, and the result verifies. The ruleset helps, but repo admins
+  can bypass or remove it.
+- Cutting off the newest entries leaves a valid, shorter chain.
+- An entry shows the hashes of the files the gate job produced. It can't show the gate ran
+  honestly, or that an entry was true when written.
+
+**The anchor.** After each append, the audit job writes
+`Audit log tip: seq S, sha256:… (modelguard-audit@<commit>)` to the run's job summary, and
+evidenced `main` runs record the tip in [`docs/evidence/`](docs/evidence/). `verify
+--expect-tip` with a recorded tip fails if the chain up to it was rewritten or cut off. It
+doesn't help:
+- against someone with admin on both repositories who also deletes the old runs;
+- in the window before a tip is recorded;
+- once job summaries expire with the run logs (90 days by default).
+
+The production answer is an independent audit store that model owners can't push to: a separate
+audit repository written by a GitHub App, or an external timestamping service. That's out of
+scope for this "lite" version.
+
+**Merges close together.** The caller's concurrency group runs one run per branch at a time,
+and GitHub keeps only one pending run per group. When three merges land close together, the
+middle one's run is cancelled before it starts, so it gets no entry. The newest commit, which
+contains it, is gated and logged.
 
 ## Limitations
 
@@ -344,13 +502,14 @@ docker compose down -v
   segments. The column is shown on every decision for the validator to judge; the production
   answer is a risk-owned list of required attributes per use case.
 - **Pull request checks are advisory against a malicious contributor.** A PR can edit its own
-  workflow file. The run on `main` is the authoritative one, and only it registers models.
-  Fork PRs fail closed: they get no secrets, so they can't fetch data.
+  workflow file. The run on `main` is the authoritative one: only it registers models, and
+  only it is logged. Fork PRs fail closed: they get no secrets, so they can't fetch data.
 - **The trained model never leaves the run.** It can embed statistics from the training data
   (SentryNet's merchant-risk encoder stores per-merchant fraud rates), so it's treated like
   the data: never uploaded or cached.
 - **MLflow and SeaweedFS are created fresh for each run** and discarded at the end. Durable
-  storage arrives in Phase 3.
+  storage is designed, not built: it needs an always-on host, and this project runs only on
+  ephemeral CI runners. The audit log is the durable record, kept in git.
 
 ## Development
 
