@@ -202,6 +202,24 @@ jobs:
           name: modelguard-decision
           path: ${{ runner.temp }}/decision
 
+      # A repo that skipped `modelguard audit init` gets that advice, not a bare
+      # checkout error. Exit 2 from ls-remote means the ref doesn't exist; any
+      # other failure (such as no anonymous access) is left to the checkout.
+      - name: Check the audit branch exists
+        env:
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          code=0
+          git ls-remote --exit-code "$REPO_URL" refs/heads/modelguard-audit > /dev/null || code=$?
+          if [ "$code" = 2 ]; then
+            echo "::error::this repository has no modelguard-audit branch. Create it once with modelguard audit init (see ModelGuard's README, Audit log), then re-run this job."
+            exit 2
+          fi
+          if [ "$code" != 0 ]; then
+            echo "::warning::could not check for the modelguard-audit branch (git ls-remote exit $code); the checkout below will tell"
+          fi
+
       # Only the audit branch: an empty audit.jsonl to start with, no owner code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

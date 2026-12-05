@@ -97,6 +97,20 @@ def test_audit_job_shape():
         assert step.get("working-directory") != "${{ inputs.working_directory }}"
 
 
+def test_audit_checks_the_branch_exists_before_checking_it_out():
+    steps = _steps("audit")
+    names = [s.get("name") for s in steps]
+    check = names.index("Check the audit branch exists")
+    checkout = next(i for i, s in enumerate(steps) if s.get("with", {}).get("ref") == "modelguard-audit")
+    assert check < checkout
+    run = steps[check]["run"]
+    assert "git ls-remote --exit-code" in run and "refs/heads/modelguard-audit" in run
+    assert "modelguard audit init" in run
+    # Exit code 2 means "no such ref"; anything else (e.g. no access) falls through to the checkout.
+    assert '"$code" = 2' in run
+    assert steps[check]["env"]["REPO_URL"] == "${{ github.server_url }}/${{ github.repository }}"
+
+
 def test_audit_job_timeout():
     assert _workflow()["jobs"]["audit"]["timeout-minutes"] == 10
 
