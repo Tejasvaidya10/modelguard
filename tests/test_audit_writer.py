@@ -363,6 +363,35 @@ def test_record_gives_up_after_max_attempts(remote, tmp_path):
     git.assert_never_forced()
 
 
+def test_record_failure_says_why_the_push_was_refused(remote, tmp_path):
+    # A real refusal, like a ruleset or a missing permission: the remote's own words reach the error.
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho 'GH013: Repository rule violations found for refs/heads/modelguard-audit' >&2\nexit 1\n")
+    hook.chmod(0o755)
+    subprocess.run(["git", "--git-dir", str(remote), "config", "core.hooksPath", "hooks"], check=True)
+    with pytest.raises(PipelineError) as exc:
+        record(_clone(remote, tmp_path / "a"), _artifact(tmp_path / "art", outcome=_outcome()), FACTS,
+               sleep=lambda s: None, now=_clock)
+    message = str(exc.value)
+    assert "5 times" in message
+    assert "GH013: Repository rule violations found" in message
+    assert "pre-receive hook declined" in message
+
+
+def test_record_failure_never_shows_a_credential(remote, tmp_path):
+    stderr = ("remote: Permission to o/r.git denied to github-actions[bot].\n"
+              "fatal: unable to access 'https://x-access-token:ghs_SECRET123@github.com/o/r/': "
+              "The requested URL returned error: 403\n")
+    denied = subprocess.CompletedProcess(["git", "push"], 128, "", stderr)
+    with pytest.raises(PipelineError) as exc:
+        record(_clone(remote, tmp_path / "a"), _artifact(tmp_path / "art", outcome=_outcome()), FACTS,
+               git=Recorder(on_push=lambda args, cwd: denied), sleep=lambda s: None, now=_clock)
+    message = str(exc.value)
+    assert "Permission to o/r.git denied to github-actions[bot]" in message
+    assert "error: 403" in message
+    assert "ghs_SECRET123" not in message and "x-access-token" not in message
+
+
 def test_record_requires_initialized_branch(tmp_path):
     bare = tmp_path / "empty.git"
     subprocess.run(["git", "init", "--bare", "-q", str(bare)], check=True)

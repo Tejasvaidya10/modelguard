@@ -54,6 +54,8 @@ SETUP_UV = "astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.
 _TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 _COMMIT_SHA = re.compile(r"[0-9a-f]{40}")
+_CREDENTIAL_IN_URL = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]+@")
+_GITHUB_TOKEN = re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,})")
 
 
 class ChainBrokenError(ModelGuardError):
@@ -246,6 +248,18 @@ def run_git(args: Sequence[str], cwd: Path) -> subprocess.CompletedProcess[str]:
         raise PipelineError(f"git {' '.join(args[:1])} timed out after {GIT_TIMEOUT_S}s") from e
 
 
+def _redact(text: str) -> str:
+    """Strip credentials from git output: user:token@ in URLs, and anything shaped like a GitHub token."""
+    return _GITHUB_TOKEN.sub("***", _CREDENTIAL_IN_URL.sub(r"\1***@", text))
+
+
+def _push_detail(result: subprocess.CompletedProcess[str]) -> str:
+    """Why the remote refused a push, in git's own words (redacted): a ruleset, a permission, a race."""
+    lines = [line.strip() for line in (result.stderr or "").splitlines() if line.strip()]
+    useful = [line for line in lines if line.startswith(("remote:", "!", "fatal:", "error:"))] or lines[-1:]
+    return _redact(" / ".join(useful[:6])) if useful else f"exit {result.returncode}, no output"
+
+
 def _must(result: subprocess.CompletedProcess[str], what: str) -> None:
     if result.returncode != 0:
         detail = (result.stderr or result.stdout).strip().splitlines()
@@ -268,6 +282,7 @@ def record(
     repo_dir = Path(repo_dir)
     rng = rng or random.Random()
     log = repo_dir / LOG_FILE
+    pushed: subprocess.CompletedProcess[str] | None = None
     for attempt in range(1, max_attempts + 1):
         fetched = git(["fetch", "--quiet", "origin", branch], repo_dir)
         if fetched.returncode != 0:
@@ -286,13 +301,15 @@ def record(
                    f"run {entry['run']['id']}/{entry['run']['attempt']}")
         _must(git(["add", LOG_FILE], repo_dir), "git add")
         _must(git(["commit", "--quiet", "-m", message], repo_dir), "git commit")
-        if git(["push", "--quiet", "origin", f"HEAD:refs/heads/{branch}"], repo_dir).returncode == 0:
+        pushed = git(["push", "origin", f"HEAD:refs/heads/{branch}"], repo_dir)
+        if pushed.returncode == 0:
             return result
         if attempt < max_attempts:
             sleep(rng.uniform(2, 15))
     raise PipelineError(
-        f"the push to {branch} was rejected {max_attempts} times. The decision stands, but its audit entry "
-        f"is missing; re-run the audit job to add it (it won't be duplicated)."
+        f"the push to {branch} was rejected {max_attempts} times; the last time git said: "
+        f"{_push_detail(pushed)}. The decision stands, but its audit entry is missing; fix the cause (a "
+        f"ruleset or permission, if it isn't a race) and re-run the audit job to add it (it won't be duplicated)."
     )
 
 
