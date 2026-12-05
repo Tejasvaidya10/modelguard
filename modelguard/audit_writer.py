@@ -342,6 +342,15 @@ modelguard audit verify --log audit.jsonl --expect-tip SEQ:sha256:HEX
 push to this branch runs it (`.github/workflows/audit-verify.yml`), and every
 release run verifies the whole chain before appending.
 
+## The ruleset on this branch
+
+Protect `modelguard-audit` with a ruleset that has only two rules:
+"Restrict deletions" and "Block force pushes". Don't add others:
+"Require signed commits", "Require a pull request before merging",
+"Restrict updates" or required status checks would block the audit job's own
+pushes (unsigned, direct pushes by `github-actions[bot]`), and decisions would
+stop being logged.
+
 ## What the chain proves, and what it doesn't
 
 It proves the log is internally consistent: no entry was edited, inserted,
@@ -351,8 +360,7 @@ It doesn't prove more than that:
 
 - Anyone with write access to this repository can rewrite the branch, recompute
   every hash from the edit onward and force-push. The result verifies. A
-  ruleset that blocks force pushes and deletion of this branch helps, but repo
-  admins can bypass or remove it.
+  ruleset on this branch helps, but repo admins can bypass or remove it.
 - Cutting off the newest entries leaves a valid, shorter chain.
 - An entry shows the hashes of the files the gate job produced. It can't show
   the gate was run honestly.

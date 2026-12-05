@@ -268,7 +268,8 @@ def _audit_init(args: argparse.Namespace) -> int:
         print(f"error: {e}", file=sys.stderr)
         return EXIT_ERROR
     print(f"Wrote the {BRANCH} branch files to {args.dir}. Review them, commit them on an orphan branch "
-          f"named {BRANCH}, push it, and add a ruleset that blocks force pushes and deletion of it.")
+          f"named {BRANCH}, and push it. Then add a ruleset on it that blocks only force pushes and deletion: "
+          f"signed-commit, pull-request, restrict-updates or status-check rules would block the audit job's pushes.")
     return EXIT_ALLOW
 
 

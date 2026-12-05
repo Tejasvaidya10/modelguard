@@ -443,6 +443,9 @@ def test_init_writes_three_files(tmp_path):
     assert "seq 0" in readme and "docs/evidence/" in readme and "0.4" in readme
     assert "--expect-tip" in readme
     assert "toy entries" not in readme
+    # The ruleset may block only force pushes and deletion; anything more blocks the bot's pushes.
+    for words in ("Restrict deletions", "Block force pushes", "signed commits", "pull request", "Restrict updates"):
+        assert words in readme, words
 
 
 def test_init_pins_the_same_actions_as_release_yml(tmp_path):
@@ -514,4 +517,5 @@ def test_cli_init(tmp_path, capsys):
     args = ["audit", "init", "--dir", str(dest), "--modelguard-repository", "o/m", "--modelguard-ref", SHA]
     assert main(args + ["--toy"]) == 0
     assert (dest / "audit.jsonl").exists()
+    assert "only force pushes and deletion" in capsys.readouterr().out
     assert main(args) == 2  # no longer empty

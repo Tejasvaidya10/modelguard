@@ -425,7 +425,11 @@ uv run modelguard audit init --dir /tmp/audit-branch \
 This writes an empty `audit.jsonl`, a `README.md` and `.github/workflows/audit-verify.yml`,
 which re-verifies the chain on every push to the branch, with ModelGuard pinned to that commit.
 Review them, commit them on an orphan branch named `modelguard-audit`, and push it. Then add a
-ruleset that blocks force pushes and deletion of that branch.
+ruleset on that branch with **only** "Restrict deletions" and "Block force pushes". Don't add
+other rules: "Require signed commits", "Require a pull request before merging", "Restrict
+updates" or required status checks would block the audit job's own pushes (they're unsigned,
+direct pushes by `github-actions[bot]`), and decisions would stop being logged. If that
+happens, the audit job's error quotes the refusal.
 
 **Checking it.**
 
