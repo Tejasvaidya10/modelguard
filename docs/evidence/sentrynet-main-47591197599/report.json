@@ -1,0 +1,132 @@
+{
+  "model": {
+    "name": "sentrynet-fraud",
+    "version": "1.2.0"
+  },
+  "data": {
+    "dataset_hash": "sha256:25dde66cbdc57ed080f32e16bfac73200d6edeb92e0b92bc002defb03dd85ce5"
+  },
+  "metrics": {
+    "auc": 0.8869350741986488,
+    "pr_auc": 0.5001571366339014,
+    "latency_ms_p95": 15.43021465008109,
+    "flag_rate": 0.16194217721633308,
+    "recall_at_threshold": 0.7668571428571429,
+    "precision_at_threshold": 0.16371558034158243
+  },
+  "drift": {
+    "psi": 0.02045387243686681,
+    "feature_psi_top": [
+      {
+        "feature": "TransactionID",
+        "psi": 12.433844363513042
+      },
+      {
+        "feature": "card_entity_id_component_size",
+        "psi": 9.252890759492118
+      },
+      {
+        "feature": "card_entity_id_degree",
+        "psi": 9.194772902948335
+      },
+      {
+        "feature": "id_13",
+        "psi": 2.9073537045236026
+      },
+      {
+        "feature": "device_fingerprint_degree",
+        "psi": 1.6410810464052743
+      },
+      {
+        "feature": "V152",
+        "psi": 1.3757852761974014
+      },
+      {
+        "feature": "V151",
+        "psi": 1.2464646003143638
+      },
+      {
+        "feature": "V160",
+        "psi": 1.2456620596162957
+      },
+      {
+        "feature": "V145",
+        "psi": 1.2417654395067335
+      },
+      {
+        "feature": "V150",
+        "psi": 1.162598411877293
+      }
+    ]
+  },
+  "evaluation": {
+    "holdout_rows": 177162,
+    "holdout_positives": 6125,
+    "train_rows": 413378,
+    "label_column": "isFraud",
+    "segment_column": "card6",
+    "decision_threshold": 0.32,
+    "threshold_selection": {
+      "cost_fn": 100.0,
+      "cost_fp": 5.0,
+      "method": "min_expected_cost",
+      "selected_on": "last 20% of the training data by TransactionDT"
+    },
+    "min_segment_size": 1000,
+    "excluded_segment_share": 0.004210835280703537,
+    "segments": [
+      {
+        "value": "debit",
+        "rows": 136791,
+        "approval_rate": 0.8723892653756461
+      },
+      {
+        "value": "credit",
+        "rows": 39625,
+        "approval_rate": 0.7202271293375394
+      }
+    ],
+    "excluded_segments": {
+      "count": 2,
+      "rows": 746,
+      "values": [
+        {
+          "value": "<missing>",
+          "rows": 745
+        },
+        {
+          "value": "debit or credit",
+          "rows": 1
+        }
+      ],
+      "unlisted": 0
+    },
+    "raw_split": {
+      "event_table": "train_transaction.csv",
+      "cutoff": 10437998.1,
+      "train_events": 413378,
+      "holdout_events": 177162,
+      "joined_tables": [
+        {
+          "file": "train_identity.csv",
+          "train_rows": 109911,
+          "holdout_rows": 34322,
+          "dropped_rows": 0
+        }
+      ]
+    },
+    "past_only_check": {
+      "cut_fraction": 0.5,
+      "cut_time": 13151860.0,
+      "rows_before_cut": 88581,
+      "rows_after_cut": 88581,
+      "passed": true,
+      "changed_rows": 0,
+      "changed_columns": [],
+      "first_change": null
+    }
+  },
+  "fairness": {
+    "approval_rate_parity": 0.8255799995744028
+  }
+}

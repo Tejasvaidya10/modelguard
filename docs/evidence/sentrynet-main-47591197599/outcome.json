@@ -1,0 +1,12 @@
+{
+  "decided_at": "2026-12-06T01:13:13Z",
+  "error_kind": null,
+  "exit_code": 0,
+  "model": {
+    "name": "sentrynet-fraud",
+    "risk_tier": 1,
+    "version": "1.2.0"
+  },
+  "registered": "1",
+  "run_attempt": 1
+}
