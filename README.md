@@ -113,13 +113,15 @@ Each variant changes exactly one thing from the passing example.
 
 [SentryNet](https://github.com/Tejasvaidya10/SentryNet) gates its fraud model through the
 reusable workflow on the IEEE-CIS data. Each row below is a real ModelGuard decision. Actions
-artifacts expire, so each run's `decision.json` and `report.json` are kept in
-[`docs/evidence/`](docs/evidence/).
+artifacts expire, so each run's `decision.json` and `report.json` (and from 0.4 its
+`validation-report.md` and `outcome.json`) are kept in [`docs/evidence/`](docs/evidence/).
 
 | Run | Change | Decision | AUC | Recall | Parity | PSI | Violations |
 |---|---|---|---|---|---|---|---|
-| [`main` run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47396129468), merge of [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6) | sentrynet-fraud 1.2.0 on ModelGuard 0.3.0: raw data split before features (fit/transform) | **ALLOW** | 0.887 | 0.767 | 0.826 | 0.021 | none |
-| [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6) ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47387978573)) | sentrynet-fraud 1.2.0 on ModelGuard 0.3.0 | **ALLOW** | 0.887 | 0.767 | 0.826 | 0.021 | none |
+| [`main` run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47591197599), merge of [SentryNet PR #9](https://github.com/Tejasvaidya10/SentryNet/pull/9) | sentrynet-fraud 1.2.0 on ModelGuard 0.4.0: audit log `seq 0`, validation report | **ALLOW** | 0.887 | 0.767 | 0.826 | 0.020 | none |
+| [SentryNet PR #9](https://github.com/Tejasvaidya10/SentryNet/pull/9) ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47561397550)) | sentrynet-fraud 1.2.0 on ModelGuard 0.4.0 | **ALLOW** | 0.887 | 0.767 | 0.826 | 0.020 | none |
+| [`main` run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47396129468), merge of [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6) | sentrynet-fraud 1.2.0 on ModelGuard 0.3.0: raw data split before features (fit/transform) | **ALLOW** | 0.887 | 0.767 | 0.826 | 0.020 | none |
+| [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6) ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47387978573)) | sentrynet-fraud 1.2.0 on ModelGuard 0.3.0 | **ALLOW** | 0.887 | 0.767 | 0.826 | 0.020 | none |
 | [`main` run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335817709), merge of [SentryNet PR #3](https://github.com/Tejasvaidya10/SentryNet/pull/3) | sentrynet-fraud 1.1.0 | **ALLOW** | 0.885 | 0.739 | 0.855 | 0.005 | none |
 | [SentryNet PR #4](https://github.com/Tejasvaidya10/SentryNet/pull/4) [demo] ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335870403)) | Train without the raw `V`/`C`/`D`/`card`/`addr` columns | **DENY** | 0.788 | 0.637 | 0.794 | 0.021 | performance (AUC < 0.85), fairness (parity < 0.80) |
 | [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) [demo] ([run](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792/attempts/1)) | Validator set to the owner | **DENY** | 0.885 | 0.739 | 0.855 | 0.005 | separation_of_duties |
@@ -144,7 +146,14 @@ From ModelGuard 0.3.0, the holdout features come from training-only state. Model
 the raw data by time before SentryNet's feature code runs, and on both 1.2.0 runs every one of
 the 88,581 holdout rows before the past-only cut came out unchanged when later rows were
 added. AUC and recall held. Parity's margin over the 0.80 floor narrowed to 0.026 (from 0.055
-on 1.1.0), and score PSI rose from 0.005 to 0.021, still under its 0.10 limit.
+on 1.1.0), and score PSI rose from 0.005 to 0.020, still under its 0.10 limit.
+
+From ModelGuard 0.3.0 to 0.4.0 the model reproduced exactly: `report.json` differs only in
+latency (PR #6 against PR #9, and between the two `main` runs), and `decision.json` is
+byte-identical between the PR #9 and `main` runs. Against 0.3.0's, `decision.json` only gained
+0.4's extra thresholds and a new policy digest and ModelGuard commit. The 0.4.0 `main` run's
+audit job wrote SentryNet's first audit log entry, `seq 0`; its tip is recorded in
+[`docs/evidence/`](docs/evidence/README.md#audit-log-tips).
 
 **Known limitations.**
 

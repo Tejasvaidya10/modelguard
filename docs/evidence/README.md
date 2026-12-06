@@ -1,9 +1,10 @@
 # Decision evidence
 
-Actions logs and artifacts expire. These are byte-for-byte copies of the `report.json` and
-`decision.json` artifacts from SentryNet runs, kept here so the record outlives them. Each
-folder is named after its run. Neither file contains data rows or the model: only metrics,
-counts, and the decision.
+Actions logs and artifacts expire. These are byte-for-byte copies of the `modelguard-decision`
+artifacts from SentryNet runs, kept here so the record outlives them: `report.json` and
+`decision.json`, and from ModelGuard 0.4 also `validation-report.md` and `outcome.json`. Each
+folder is named after its run. None of the files contains data rows or the model: only
+metrics, counts, the decision and run facts.
 
 | Folder | Run | Event | SentryNet commit | Model | Decision |
 |---|---|---|---|---|---|
@@ -16,6 +17,38 @@ counts, and the decision.
 | [`sentrynet-pr5-demo-46335872792-attempt2`](sentrynet-pr5-demo-46335872792-attempt2/) | [46335872792](https://github.com/Tejasvaidya10/SentryNet/actions/runs/46335872792/attempts/2) (attempt 2) | re-run of draft [SentryNet PR #5](https://github.com/Tejasvaidya10/SentryNet/pull/5) on ModelGuard 0.2.2 | `03c6006` | sentrynet-fraud 1.1.0, tier 1 | DENY: separation_of_duties |
 | [`sentrynet-pr6-47387978573`](sentrynet-pr6-47387978573/) | [47387978573](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47387978573) | [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6) | `b213930` | sentrynet-fraud 1.2.0, tier 1, on ModelGuard 0.3.0 | ALLOW |
 | [`sentrynet-main-47396129468`](sentrynet-main-47396129468/) | [47396129468](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47396129468) | push to `main` (merge of [SentryNet PR #6](https://github.com/Tejasvaidya10/SentryNet/pull/6)) | `5fa3880` | sentrynet-fraud 1.2.0, tier 1, on ModelGuard 0.3.0 | ALLOW; registered v1, alias `production` |
+| [`sentrynet-pr9-47561397550`](sentrynet-pr9-47561397550/) | [47561397550](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47561397550) | [SentryNet PR #9](https://github.com/Tejasvaidya10/SentryNet/pull/9) | `d5b8532` | sentrynet-fraud 1.2.0, tier 1, on ModelGuard 0.4.0 | ALLOW |
+| [`sentrynet-main-47591197599`](sentrynet-main-47591197599/) | [47591197599](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47591197599) | push to `main` (merge of [SentryNet PR #9](https://github.com/Tejasvaidya10/SentryNet/pull/9)) | `0314b6c` | sentrynet-fraud 1.2.0, tier 1, on ModelGuard 0.4.0 | ALLOW; registered v1, alias `production`; audit log `seq 0` |
+
+## Audit log tips
+
+From ModelGuard 0.4, every gate decision on a repo's `main` is also appended to the
+hash-chained `audit.jsonl` on that repo's `modelguard-audit` branch. The tips recorded here
+are the anchor: `verify --expect-tip` fails if the chain up to a recorded tip was rewritten or
+cut off. Later entries don't break it. The README's [Audit log](../../README.md#audit-log)
+section says what the chain proves and what it doesn't.
+
+| Repository | Chain | Tip | Written by |
+|---|---|---|---|
+| [ModelGuard](https://github.com/Tejasvaidya10/modelguard/tree/modelguard-audit) | toy selftest entries, no real model | `0:sha256:c9f2e37d669a79bf9317c73c9fb68005c0f3bd413f1d6ea6de86c424ada7ef2c` | [selftest run 47549334632](https://github.com/Tejasvaidya10/modelguard/actions/runs/47549334632) (merge of [PR #33](https://github.com/Tejasvaidya10/modelguard/pull/33)), commit `e4ec86b` by `github-actions[bot]` |
+| [SentryNet](https://github.com/Tejasvaidya10/SentryNet/tree/modelguard-audit) | sentrynet-fraud | `0:sha256:1fbe74d4bb8ae7e9e4d96ceadd90253baaa185645282683a524b54902b204b38` | [release run 47591197599](https://github.com/Tejasvaidya10/SentryNet/actions/runs/47591197599) (merge of [SentryNet PR #9](https://github.com/Tejasvaidya10/SentryNet/pull/9)), commit `d64f319` by `github-actions[bot]` |
+
+To check them, from a ModelGuard checkout:
+
+```bash
+git fetch https://github.com/Tejasvaidya10/modelguard.git modelguard-audit
+git show FETCH_HEAD:audit.jsonl > modelguard-audit.jsonl
+uv run modelguard audit verify --log modelguard-audit.jsonl \
+  --expect-tip 0:sha256:c9f2e37d669a79bf9317c73c9fb68005c0f3bd413f1d6ea6de86c424ada7ef2c
+
+git fetch https://github.com/Tejasvaidya10/SentryNet.git modelguard-audit
+git show FETCH_HEAD:audit.jsonl > sentrynet-audit.jsonl
+uv run modelguard audit verify --log sentrynet-audit.jsonl \
+  --expect-tip 0:sha256:1fbe74d4bb8ae7e9e4d96ceadd90253baaa185645282683a524b54902b204b38
+```
+
+Each prints `ok: N entries, tip seq S sha256:…` and exits 0, or names the first bad line and
+exits 1.
 
 ## Provenance
 
@@ -119,7 +152,7 @@ counts, and the decision.
   2027-03-04.
 - `decision.json` sha256 `8db0daafd4cf3bbd88877994b9a7b35c9f7a32a45baadac8f0da3069f90ed43b`
 - `report.json` sha256 `c64320e119bb24a68368240528770ea383599580a7a8c4e5116f435b1eebd4b6`
-- AUC 0.887, recall 0.767 at threshold 0.32, flag rate 0.162, parity 0.826, score PSI 0.021.
+- AUC 0.887, recall 0.767 at threshold 0.32, flag rate 0.162, parity 0.826, score PSI 0.020.
   `evaluation.past_only_check` passed: all 88,581 holdout rows before the cut were unchanged
   when the later 88,581 were added. `evaluation.raw_split`: 413,378 training and 177,162
   holdout events; `train_identity.csv` split 109,911 / 34,322, none dropped.
@@ -136,3 +169,48 @@ counts, and the decision.
   `ModelGuard commit f87799d`.
 - Reproducibility: of the 42 report fields, only `latency_ms_p95` differs from the SentryNet PR #6
   run (AUC 0.8869350741986488 and threshold 0.32 in both).
+
+### sentrynet-pr9-47561397550
+
+- The first SentryNet run on ModelGuard 0.4.0 (`@v0.4`, commit `b7d51a5`). The caller now
+  grants `contents: write` for ModelGuard's audit job and joins the `modelguard-${{ github.ref }}`
+  concurrency group; nothing else in SentryNet changed. The audit job was skipped, as on every
+  PR run.
+- Artifact `modelguard-decision` (id 15951305298), zip digest
+  `sha256:cf2cd86010172d0697d83e85acc026adc1d59f6af11d86fff9b3bcd15cfa1bef`, expires
+  2027-03-05.
+- `decision.json` sha256 `850166ca32aaa425b3389e13851225bc07b28d3b0986b18c478aef7d7ca675b6`
+- `report.json` sha256 `9d1f7d56a7e44b066a1746610d73c6b607d03c005067f0e67b254243a3114bd0`
+- `validation-report.md` sha256 `a1c79b5332f520f61ed60038a63f6009184bf49bf8db9d6904a6f6452505b01f`
+- `outcome.json` sha256 `344c7ef7603b61dfa872c6938d9904039c02d42a4824f7900bccd279e79ec6c5`
+  (exit 0, no error, `registered: null`, attempt 1)
+- The validation report's owner commit is `5a9e87f`, the PR's merge commit, which is what a
+  PR run checks out. The PR head is `d5b8532`.
+- Reproducibility: `report.json` differs from the SentryNet PR #6 run's (ModelGuard 0.3.0) only
+  in `latency_ms_p95`; AUC 0.8869350741986488 and threshold 0.32 in both. `decision.json`
+  differs from PR #6's only in `policy_digest`, `modelguard_commit` and `effective_thresholds`,
+  which gained 0.4's six floors (`min_approval_rate_parity`, `max_excluded_segment_share`,
+  `min_segment_size`, `min_holdout_rows`, `min_holdout_positives`, `min_holdout_fraction`).
+
+### sentrynet-main-47591197599
+
+- Artifact `modelguard-decision` (id 15962517996), zip digest
+  `sha256:7895e6eb0bf56a45777b2299536ec3a21b29fb95b2289c585d39e68a3028f67c`, expires
+  2027-03-06.
+- `decision.json` sha256 `850166ca32aaa425b3389e13851225bc07b28d3b0986b18c478aef7d7ca675b6`
+  (byte-identical to the SentryNet PR #9 run's)
+- `report.json` sha256 `e1d6148f58e33ca197533314896e380b4a05393c2615f3f2eebc76a9d5a174b6`
+- `validation-report.md` sha256 `7e75bc3a9a8771c64a5f4ab9e74dc53305f85b2e524c3aca5c6953a264eb1995`
+- `outcome.json` sha256 `4d0bbe377fc6e137bd53a6dc818a334c6dfb147eec3789d284c3cc0c90bd89ee`
+  (exit 0, no error, `registered: "1"`, attempt 1)
+- The validation report says `registered sentrynet-fraud v1, alias production`, and its
+  ModelGuard commit is `b7d51a5`.
+- The audit job wrote SentryNet's first audit log entry, `seq 0`: commit `d64f319` on
+  `modelguard-audit`, by `github-actions[bot]`, with tip
+  `0:sha256:1fbe74d4bb8ae7e9e4d96ceadd90253baaa185645282683a524b54902b204b38` (see
+  [Audit log tips](#audit-log-tips)). The entry's `report_sha256` and `decision_sha256` match
+  the files here.
+- `validation-report.md` says "Audit log tip: not recorded" because the gate job writes it
+  before the audit job runs. The tip is in the audit job's log and job summary, and above.
+- Reproducibility: `report.json` differs only in `latency_ms_p95` from the SentryNet PR #9 run's,
+  and from the ModelGuard 0.3.0 `main` run's (`sentrynet-main-47396129468`).
