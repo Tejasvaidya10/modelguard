@@ -59,10 +59,12 @@ class RawSplit:
     holdout_events: int
     early_events: int
     joined: tuple[JoinedCounts, ...]
+    skipped_blank_lines: dict[str, int]
 
     def report_dict(self) -> dict[str, Any]:
         return {
             "event_table": self.event_table,
+            "skipped_blank_lines": dict(self.skipped_blank_lines),
             "cutoff": self.cutoff,
             "train_events": self.train_events,
             "holdout_events": self.holdout_events,
@@ -122,10 +124,12 @@ def split_raw(
     ).to_parquet(events_path, index=False)
 
     dirs = (train_dir, holdout_dir, early_dir)
-    _write_events(raw_dir, event_table, label_column, parts, dirs)
+    # Count only the write pass so reading the event table twice cannot double-count.
+    skipped = {table.file: 0 for table in tables}
+    _write_events(raw_dir, event_table, label_column, parts, dirs, skipped)
     part_of = dict(zip(keys, parts))
     del keys, times, labels, parts
-    joined = tuple(_write_joined(raw_dir, table, part_of, dirs) for table in joined_tables)
+    joined = tuple(_write_joined(raw_dir, table, part_of, dirs, skipped) for table in joined_tables)
 
     return RawSplit(
         event_table=event_table.file,
@@ -135,6 +139,7 @@ def split_raw(
         holdout_events=holdout_events,
         early_events=int(is_early.sum()),
         joined=joined,
+        skipped_blank_lines=skipped,
     )
 
 
@@ -156,7 +161,9 @@ def _check_listed_files(raw_dir: Path, tables: Sequence[TableRef]) -> None:
 
 
 @contextmanager
-def _open_table(raw_dir: Path, rel: str) -> Iterator[tuple[str, list[str], Iterator[tuple[int, list[str]]]]]:
+def _open_table(
+    raw_dir: Path, rel: str, skipped: dict[str, int] | None = None,
+) -> Iterator[tuple[str, list[str], Iterator[tuple[int, list[str]]]]]:
     """Yield (BOM or "", header without the BOM, rows as (line number, cells))."""
     try:
         f = (raw_dir / rel).open("r", **_OPEN)
@@ -173,10 +180,12 @@ def _open_table(raw_dir: Path, rel: str) -> Iterator[tuple[str, list[str], Itera
         bom = ""
         if header[0].startswith(_BOM):
             bom, header = _BOM, [header[0][len(_BOM):], *header[1:]]
-        yield bom, header, _checked_rows(reader, rel, len(header))
+        yield bom, header, _checked_rows(reader, rel, len(header), skipped)
 
 
-def _checked_rows(reader: Any, rel: str, width: int) -> Iterator[tuple[int, list[str]]]:
+def _checked_rows(
+    reader: Any, rel: str, width: int, skipped: dict[str, int] | None,
+) -> Iterator[tuple[int, list[str]]]:
     while True:
         try:
             row = next(reader)
@@ -185,6 +194,8 @@ def _checked_rows(reader: Any, rel: str, width: int) -> Iterator[tuple[int, list
         except csv.Error as e:
             raise PipelineError(f"raw file {rel}, line {reader.line_num}: unreadable CSV ({e})") from e
         if not row:  # a blank line; pandas skips these too
+            if skipped is not None:
+                skipped[rel] += 1
             continue
         if len(row) != width:
             raise PipelineError(
@@ -279,10 +290,11 @@ def _writers(stack: ExitStack, rel: str, dirs: Sequence[Path]) -> list[Any]:
 
 
 def _write_events(
-    raw_dir: Path, table: TableRef, label_column: str, parts: list[str], dirs: Sequence[Path]
+    raw_dir: Path, table: TableRef, label_column: str, parts: list[str], dirs: Sequence[Path],
+    skipped: dict[str, int],
 ) -> None:
     rel = table.file
-    with ExitStack() as stack, _open_table(raw_dir, rel) as (bom, header, rows):
+    with ExitStack() as stack, _open_table(raw_dir, rel, skipped) as (bom, header, rows):
         li = _column(header, label_column, rel)
         train, holdout, early = _writers(stack, rel, dirs)
         train.writerow(_with_bom(bom, header))
@@ -305,10 +317,12 @@ def _write_events(
             raise PipelineError(f"raw file {rel} changed while it was being split")
 
 
-def _write_joined(raw_dir: Path, table: TableRef, part_of: dict[str, str], dirs: Sequence[Path]) -> JoinedCounts:
+def _write_joined(
+    raw_dir: Path, table: TableRef, part_of: dict[str, str], dirs: Sequence[Path], skipped: dict[str, int],
+) -> JoinedCounts:
     rel = table.file
     counts = {"train": 0, "holdout": 0, "dropped": 0}
-    with ExitStack() as stack, _open_table(raw_dir, rel) as (bom, header, rows):
+    with ExitStack() as stack, _open_table(raw_dir, rel, skipped) as (bom, header, rows):
         ki = _column(header, table.key, rel)
         train, holdout, early = _writers(stack, rel, dirs)
         for writer in (train, holdout, early):

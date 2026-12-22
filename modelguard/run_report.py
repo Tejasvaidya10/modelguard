@@ -67,6 +67,7 @@ class RawSplit(BaseModel):
     model_config = _LENIENT_PRESENCE
 
     event_table: str | None = None
+    skipped_blank_lines: dict[str, Count] | None = None
     cutoff: float | None = None
     train_events: Count | None = None
     holdout_events: Count | None = None
