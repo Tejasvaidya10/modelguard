@@ -180,6 +180,7 @@ def test_report_dict(tmp_path):
     assert r.report_dict() == {
         "event_table": "events.csv",
         "cutoff": 3.5,
+        "skipped_blank_lines": {"events.csv": 0, "extra.csv": 0},
         "train_events": 3,
         "holdout_events": 3,
         "joined_tables": [{"file": "extra.csv", "train_rows": 1, "holdout_rows": 1, "dropped_rows": 1}],
@@ -191,7 +192,9 @@ def test_blank_lines_are_skipped(tmp_path):
     raw = tmp_path / "raw" / "events.csv"
     raw.parent.mkdir(parents=True)
     raw.write_bytes(b"k,t,y\r\nk1,1,0\r\n\r\nk2,2,1\r\nk3,3,0\r\nk4,4,1\r\n")
-    r = run_split(tmp_path)
+    write_csv(raw.parent / "extra.csv", [["k", "data"], [], ["k1", "a\nb"], [], ["k4", "c"]])
+    r = run_split(tmp_path, joined=[EXTRA])
+    assert r.report_dict()["skipped_blank_lines"] == {"events.csv": 1, "extra.csv": 2}
     assert (r.train_events, r.holdout_events) == (2, 2)
 
 
